@@ -16,6 +16,32 @@ If either PR gains a commit that changes anything outside `doc/`, the pinned hea
 
 ---
 
+## Production settings read from Railway (1 Dec 2026)
+
+Nothing has been merged or migrated yet.
+
+| Setting | Live value | Action before or in the window |
+|---|---|---|
+| `TYPEORM_SYNC` | `false` (live since 26 Nov, health OK) | ✅ Done. |
+| `JWT_SECRET` | 37 bytes | ✅ OK (≥ 32). |
+| `JWT_EXPIRES_IN` | `30d` live; `15m` **staged, not deployed** | **Keep it staged until the window.** If 15m goes live early with the current code, users who did not tick "remember me" are signed out about every 15 minutes. |
+| `JWT_REFRESH_EXPIRES_IN` | `90d` | ✅ OK. |
+| `FRONTEND_BASE_URL` | unset live; `https://trucycle.co.uk` staged | Deploy it with #11. It is harmless before then (current code reads `APP_BASE_URL`). |
+| `DB_USER` | `postgres.<project-ref>` (the `postgres` role through the Supabase pooler) | ✅ Migrations run as `postgres`. Use a **session-mode** connection; see §2. |
+| `AUTH_*`, `MESSAGE_ATTACHMENTS_ENABLED`, `FOUND_ITEM_LIFECYCLE_SWEEP_ENABLED` | not set | ✅ OK. |
+| **Backend Node** | **18.20.8** | **Blocker.** #11 requires Node ≥ 22.12 and < 25 (`.node-version` is 24.18.0). Set the backend service to Node 24 (or 22.12+) in Railway, staged with the other changes, and confirm it in the #11 build log. |
+| Frontend Node | 24.18.0 | ✅ OK. |
+| `VITE_ENABLE_PHOTO_CUTOUT`, `VITE_MESSAGE_ATTACHMENTS_ENABLED` | not set | ✅ OK. |
+| `VITE_ENABLE_SMART_SPOT` | **`true`** | **Keep it on.** Add `VISION_WORKER_URL` and `VISION_WORKER_SECRET` to the backend (below). |
+| Backend `VISION_WORKER_URL` / `VISION_WORKER_SECRET` | not reported | **Add both, staged.** The URL is the same Worker URL as the frontend's current `VITE_VISION_WORKER_URL`: https, with no query string. The secret is a new random 64-hex value. The production Worker is called today with no secret, so it ignores the header. |
+| Branch protection | on, `checks` required, 0 approvals | ✅ Done. |
+| Backups | latest Supabase daily backup seen: **26 Nov 02:08 UTC** | A **fresh `pg_dump` is mandatory** (§2). Daily backups look stale or missing; check the Supabase plan. |
+| Release operator | Ade: terminal for `pg_dump` and migrations, Railway for deploys, GitHub for merges, Chrome for checks | ✅ |
+
+**Why Smart Spot stays on.** The runbook's "off" assumed a default that production does not use. Production users get Smart Spot suggestions today, because the current frontend calls the Worker directly. #25 routes the call through the backend instead (`/found-items/vision`). If the backend's Vision variables are missing, analysis fails **silently**: posting still works, but the suggestions disappear. Turning the flag off would remove the feature outright. Keep it on, add the two backend variables, and check suggestions in the smoke test. If the variables cannot be set in time, set `VITE_ENABLE_SMART_SPOT=false` for the release and turn it back on once they are set.
+
+**Staged variables.** Apply every staged backend change (Node version, `JWT_EXPIRES_IN=15m`, `FRONTEND_BASE_URL`, `VISION_WORKER_URL`, `VISION_WORKER_SECRET`) **in the same deploy as #11**, and not earlier. After merging #11, make sure the deployment that goes live has both the new commit and the staged variables. If a build fails, Railway keeps the previous deployment serving.
+
 ## 0. Go / no-go (all must be ✅)
 
 1. ✅ **Alignment gate passed on the pinned pair:** Run 7, 26 Nov, `991bf81` + `10896fe`. That covered the contract check, the simulated E2E on desktop and phones (including QR collection, the leaderboard and `/health/ready`), the old-client checks, local CI and clean merge-trees (`simulated-e2e.md`, Run 7). **Code is frozen** on both branches for this release.
@@ -28,7 +54,7 @@ If either PR gains a commit that changes anything outside `doc/`, the pinned hea
    - `JWT_SECRET` ≥ 32 bytes
    - `JWT_EXPIRES_IN=15m` plus an explicit `JWT_REFRESH_EXPIRES_IN`
    - `AUTH_RATE_LIMITS`, `AUTH_RESET_EMAIL_LIMITS`, `AUTH_EMAIL_OUTBOX_ENABLED`, `MESSAGE_ATTACHMENTS_ENABLED` and `FOUND_ITEM_LIFECYCLE_SWEEP_ENABLED` unset or false
-4. **Production frontend build env:** `VITE_ENABLE_SMART_SPOT`, `VITE_ENABLE_PHOTO_CUTOUT` and `VITE_MESSAGE_ATTACHMENTS_ENABLED` unset or false.
+4. **Production frontend build env:** `VITE_ENABLE_PHOTO_CUTOUT` and `VITE_MESSAGE_ATTACHMENTS_ENABLED` unset or false. `VITE_ENABLE_SMART_SPOT=true` stays on, provided the backend has `VISION_WORKER_URL` and `VISION_WORKER_SECRET` (see the table above).
 5. **A recent, restorable database backup exists.** Note its timestamp here: `__________`.
 6. **Users are told** they will be signed out once (R2), and the window is low-traffic.
 7. **The owner has said "go"** in their own words.
@@ -40,6 +66,15 @@ If either PR gains a commit that changes anything outside `doc/`, the pinned hea
 - Confirm each `main` has not moved since the pin: backend `5bc53a8`, frontend `0c31f71`. If one has moved, merge it into the PR branch, then rerun step 0.1.
 
 ## 2. Migrate (immediately before step 3, same window)
+
+**Connection.** Use a **session-mode** connection for both `pg_dump` and the migration CLI: the Supabase pooler on port **5432**, user `postgres.<project-ref>`, or the direct database host if your network has IPv6. **Do not use the transaction pooler (port 6543).** The migration CLI holds a session-level advisory lock, which transaction pooling breaks. The pooler may also ignore `PGOPTIONS`; with about 20 users in a low-traffic window, that is acceptable.
+
+First take the backup and confirm it is valid:
+
+```bash
+pg_dump --format=custom --no-owner --file=trucycle-pre-release-$(date -u +%Y%m%dT%H%MZ).dump "$SESSION_MODE_DB_URL"
+pg_restore --list trucycle-pre-release-*.dump | head
+```
 
 Run against production with a lock timeout, from the backend release-candidate checkout:
 
@@ -97,7 +132,9 @@ Before merging, confirm with the owner:
 - Spot report submits.
 - Messages: send one between two accounts; the unread count clears after opening.
 - Donor dashboard tiles show account-wide totals.
-- Cutout flag still **off**; Smart Spot still off.
+- Cutout flag still **off**.
+- **Smart Spot:** posting a Spot photo shows suggested details, and posting still works. On the backend, `/found-items/vision` returns 200, not 503.
+- On Railway, the backend deployment shows Node 24 (or ≥ 22.12) and `JWT_EXPIRES_IN=15m`.
 
 ## 5. Roll back if a smoke test fails
 
