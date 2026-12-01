@@ -29,18 +29,18 @@ Nothing has been merged or migrated yet.
 | `FRONTEND_BASE_URL` | unset live; `https://trucycle.co.uk` staged | Deploy it with #11. It is harmless before then (current code reads `APP_BASE_URL`). |
 | `DB_USER` | `postgres.<project-ref>` (the `postgres` role through the Supabase pooler) | ✅ Migrations run as `postgres`. Use a **session-mode** connection; see §2. |
 | `AUTH_*`, `MESSAGE_ATTACHMENTS_ENABLED`, `FOUND_ITEM_LIFECYCLE_SWEEP_ENABLED` | not set | ✅ OK. |
-| **Backend Node** | **18.20.8** | **Blocker.** #11 requires Node ≥ 22.12 and < 25 (`.node-version` is 24.18.0). Set the backend service to Node 24 (or 22.12+) in Railway, staged with the other changes, and confirm it in the #11 build log. |
+| Backend Node | 18.20.8, Railpack auto-detected with no override and no Node variable. The 18 comes from `main`'s `engines: ">=18"`. | **No override needed.** At #11, `engines` is `>=22.12.0 <25` and `.node-version` is `24.18.0`, and nothing else in the repo pins Node (no `.nvmrc`, `.tool-versions`, mise, Nixpacks or Railpack config, Dockerfile or Volta). **Verify in the #11 build log:** Node 24.x, or at least 22.12, plus npm 11.16.0 from `packageManager`. If it shows anything below 22.12, stop: the previous deployment keeps serving. Then set the Node version manually and redeploy. |
 | Frontend Node | 24.18.0 | ✅ OK. |
 | `VITE_ENABLE_PHOTO_CUTOUT`, `VITE_MESSAGE_ATTACHMENTS_ENABLED` | not set | ✅ OK. |
 | `VITE_ENABLE_SMART_SPOT` | **`true`** | **Keep it on.** Add `VISION_WORKER_URL` and `VISION_WORKER_SECRET` to the backend (below). |
 | Backend `VISION_WORKER_URL` / `VISION_WORKER_SECRET` | not reported | **Add both, staged.** The URL is the same Worker URL as the frontend's current `VITE_VISION_WORKER_URL`: https, with no query string. The secret is a new random 64-hex value. The production Worker is called today with no secret, so it ignores the header. |
 | Branch protection | on, `checks` required, 0 approvals | ✅ Done. |
-| Backups | latest Supabase daily backup seen: **26 Nov 02:08 UTC** | A **fresh `pg_dump` is mandatory** (§2). Daily backups look stale or missing; check the Supabase plan. |
+| Backups | Supabase daily backups are current: latest 1 Dec 02:09 UTC, daily back to 24 Nov | ✅ OK. A **fresh `pg_dump` is still required** immediately before migrating (§2). |
 | Release operator | Ade: terminal for `pg_dump` and migrations, Railway for deploys, GitHub for merges, Chrome for checks | ✅ |
 
 **Why Smart Spot stays on.** The runbook's "off" assumed a default that production does not use. Production users get Smart Spot suggestions today, because the current frontend calls the Worker directly. #25 routes the call through the backend instead (`/found-items/vision`). If the backend's Vision variables are missing, analysis fails **silently**: posting still works, but the suggestions disappear. Turning the flag off would remove the feature outright. Keep it on, add the two backend variables, and check suggestions in the smoke test. If the variables cannot be set in time, set `VITE_ENABLE_SMART_SPOT=false` for the release and turn it back on once they are set.
 
-**Staged variables.** Apply every staged backend change (Node version, `JWT_EXPIRES_IN=15m`, `FRONTEND_BASE_URL`, `VISION_WORKER_URL`, `VISION_WORKER_SECRET`) **in the same deploy as #11**, and not earlier. After merging #11, make sure the deployment that goes live has both the new commit and the staged variables. If a build fails, Railway keeps the previous deployment serving.
+**Staged variables.** Apply every staged backend change (`JWT_EXPIRES_IN=15m`, `FRONTEND_BASE_URL`, `VISION_WORKER_URL`, `VISION_WORKER_SECRET`) **in the same deploy as #11**, and not earlier. After merging #11, make sure the deployment that goes live has both the new commit and the staged variables. If a build fails, Railway keeps the previous deployment serving.
 
 ## 0. Go / no-go (all must be ✅)
 
@@ -134,7 +134,7 @@ Before merging, confirm with the owner:
 - Donor dashboard tiles show account-wide totals.
 - Cutout flag still **off**.
 - **Smart Spot:** posting a Spot photo shows suggested details, and posting still works. On the backend, `/found-items/vision` returns 200, not 503.
-- On Railway, the backend deployment shows Node 24 (or ≥ 22.12) and `JWT_EXPIRES_IN=15m`.
+- On Railway, the backend build log shows Node 24.x (or ≥ 22.12) and npm 11.16.0, and the deployment has `JWT_EXPIRES_IN=15m`.
 
 ## 5. Roll back if a smoke test fails
 
