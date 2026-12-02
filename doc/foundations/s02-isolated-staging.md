@@ -81,15 +81,25 @@ function Assert-StagingTarget {
     if (-not $override) { throw "PGUSER is '$env:PGUSER', not 'postgres.$StagingRef'. Refusing." }
   }
   Write-Host "Target OK: $env:PGUSER @ $env:PGHOST" -ForegroundColor Green
+  return $true
 }
 Assert-StagingTarget
 ```
 
-This snippet has not been rehearsed (no PowerShell was available where it was written). **Ade:** dry-run it once before you rely on it: in a scratch window with no password set, run `$env:PGUSER = 'postgres.zrqysqvfwdfwsougjdkj'; Assert-StagingTarget` and check it refuses, then `Remove-Item Env:PGUSER; Assert-StagingTarget` and check it refuses again.
+Every load below is **gated** with `if (Assert-StagingTarget) { ... }`, so `psql` runs only if the guard returns. If the function is not defined in the window, the `if` fails with an error and `psql` does not run. Never write `Assert-StagingTarget; psql ...` on one line: PowerShell carries on to `psql` if the function is missing.
+
+This snippet has not been rehearsed (no PowerShell was available where it was written). **Ade:** dry-run it once before you rely on it, in a scratch window with the guard block pasted and **no password set**:
 
 ```powershell
-Assert-StagingTarget; psql -v ON_ERROR_STOP=1 -f staging-schema.sql
-Assert-StagingTarget; psql -v ON_ERROR_STOP=1 -f staging-reference-data.sql
+$env:PGUSER = 'postgres.zrqysqvfwdfwsougjdkj'
+if (Assert-StagingTarget) { Write-Host 'GATED COMMAND RAN' }   # expect the refusal, and no 'GATED COMMAND RAN'
+Remove-Item Env:PGUSER
+if (Assert-StagingTarget) { Write-Host 'GATED COMMAND RAN' }   # expect 'PGUSER is not set', and no 'GATED COMMAND RAN'
+```
+
+```powershell
+if (Assert-StagingTarget) { psql -v ON_ERROR_STOP=1 -f staging-schema.sql }
+if (Assert-StagingTarget) { psql -v ON_ERROR_STOP=1 -f staging-reference-data.sql }
 psql -c "SELECT count(*) AS ledger_rows FROM public.migrations"   # expect 36
 ```
 
@@ -209,7 +219,7 @@ npm run vision:deploy:staging
 | §6 | Same checks against staging |
 | §7 | Same: clear the secrets and close the window |
 
-Release order from now on: **staging first, then production**. A migration goes to production only after it has applied cleanly on staging and the staging smoke test has passed. **Ade:** before running §5, run `Assert-StagingTarget` from step 2 (after §4 has set `PGUSER` from `DB_USER`). Don't rely on `DB_HOST`: the session pooler host is the same for staging and production, so only `DB_USER` (`postgres.<project-ref>`) identifies the project.
+Release order from now on: **staging first, then production**. A migration goes to production only after it has applied cleanly on staging and the staging smoke test has passed. **Ade:** in the migration window, after §4 has set `PGUSER` from `DB_USER`, paste the guard block from step 2 (it is not defined in a new window) and check `if (Assert-StagingTarget) { 'ok' }` prints `ok` before running §5. Don't rely on `DB_HOST`: the session pooler host is the same for staging and production, so only `DB_USER` (`postgres.<project-ref>`) identifies the project.
 
 ## Step 8. Smoke test (Ade or a named tester)
 
@@ -234,7 +244,7 @@ Do this only after step 8 passes, and leave a 7-day soak in between.
 
 1. **Ade:** Step 0: record the current DNS, Access and Railway state, and check the old staging `DB_USER`/`DB_HOST`.
 2. **Ade:** Step 1: create the Supabase staging project, turn the Data API off, and enable the extensions.
-3. **Ade:** Step 2: bootstrap the schema from a schema-only production dump plus the three reference tables, with `Assert-StagingTarget` before every `psql -f`.
+3. **Ade:** Step 2: bootstrap the schema from a schema-only production dump plus the three reference tables, with every `psql -f` gated by `Assert-StagingTarget`.
 4. **Ade:** Step 3: create the Railway `staging` API service and variables.
 5. **Ade:** Step 5: create the Cloudflare Access app (before step 4 attaches the domain).
 6. **Ade:** Step 4: set the staging Worker build variables, attach the domain, and build.
