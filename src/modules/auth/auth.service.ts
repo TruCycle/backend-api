@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, Logger, Optional, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, Optional, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
@@ -24,6 +24,7 @@ import { CreateShopDto } from '../shops/dto/create-shop.dto';
 import { normalizeShopIdentity, withShopOwnerLock, assertNoDuplicateShop } from '../shops/shop-validation';
 import { AuthSessionsService } from './auth-sessions.service';
 import { AuthEmailOutboxService } from './auth-email-outbox.service';
+import { PARTNER_BY_APPROVAL_MESSAGE, partnerSelfSignupEnabled } from './partner-signup-policy';
 import { ItemGeocodingService } from '../items/item-geocoding.service';
 
 @Injectable()
@@ -69,6 +70,8 @@ export class AuthService {
       throw new BadRequestException('This role cannot be requested through public registration');
     }
     const code = normalizeIncomingRole(roleCode ?? (shopDto ? RoleCode.PARTNER : RoleCode.CUSTOMER));
+    // Partner accounts are granted by approval, not self-service (see partner-signup-policy.ts).
+    if ((code === RoleCode.PARTNER || shopDto) && !partnerSelfSignupEnabled()) throw new ForbiddenException(PARTNER_BY_APPROVAL_MESSAGE);
     if (code === RoleCode.PARTNER && !shopDto) throw new BadRequestException('Shop details are required to register as a partner');
     const identity = shopDto && code === RoleCode.PARTNER ? normalizeShopIdentity(shopDto) : undefined;
     if (await this.users.findOne({ where: { email: normalizedEmail } })) throw new ConflictException('Email already registered. Please log in or use account recovery.');
@@ -106,6 +109,7 @@ export class AuthService {
   }
 
   async upgradeToPartner(authPayload: any, shopDto?: CreateShopDto) {
+    if (!partnerSelfSignupEnabled()) throw new ForbiddenException(PARTNER_BY_APPROVAL_MESSAGE);
     const userId = typeof authPayload?.sub === 'string' ? authPayload.sub.trim() : '';
     if (!userId) throw new UnauthorizedException('Authenticated user context not found');
     const identity = shopDto ? normalizeShopIdentity(shopDto) : undefined;

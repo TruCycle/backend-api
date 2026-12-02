@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Post, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, HttpCode, Post, Res, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 
@@ -17,6 +17,7 @@ import { ResendVerificationDto } from './dto/resend-verification.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { VerifyDto } from './dto/verify.dto';
 import { LogoutDto } from './dto/logout.dto';
+import { PARTNER_BY_APPROVAL_MESSAGE, partnerSelfSignupEnabled } from './partner-signup-policy';
 
 
 @ApiTags('auth')
@@ -367,6 +368,7 @@ export class AuthController {
     },
   })
   async upgradeToPartner(@AuthUser() payload: any, @Body() shopDto?: CreateShopDto) {
+    if (!partnerSelfSignupEnabled()) throw new ForbiddenException(PARTNER_BY_APPROVAL_MESSAGE);
     const { user, shop } = await this.auth.upgradeToPartner(payload, shopDto);
     return {
       status: 'success',

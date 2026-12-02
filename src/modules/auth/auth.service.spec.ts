@@ -1,3 +1,4 @@
+import { ForbiddenException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
@@ -257,5 +258,32 @@ describe('AuthService', () => {
     expect(sessions.refresh).toHaveBeenCalledWith('refresh-token');
     expect(res.tokens.accessToken).toBe('new-access-token');
     expect(res.tokens.refreshToken).toBe('new-refresh-token');
+  });
+
+  describe('partner self-signup (closed unless PARTNER_SELF_SIGNUP_ENABLED=true)', () => {
+    const shop = { name: 'Corner Shop', address_line: '1 High St', postcode: 'E1 6AN' } as any;
+    const previous = process.env.PARTNER_SELF_SIGNUP_ENABLED;
+    afterEach(() => {
+      if (previous === undefined) delete process.env.PARTNER_SELF_SIGNUP_ENABLED;
+      else process.env.PARTNER_SELF_SIGNUP_ENABLED = previous;
+    });
+
+    it('rejects registering as a partner with 403 and creates nothing', async () => {
+      delete process.env.PARTNER_SELF_SIGNUP_ENABLED;
+      await expect(service.register('p@b.com', 'Password123!', RoleCode.PARTNER, undefined, undefined, shop)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(userRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('rejects registering with shop details and no role (implicit partner) with 403', async () => {
+      delete process.env.PARTNER_SELF_SIGNUP_ENABLED;
+      await expect(service.register('p@b.com', 'Password123!', undefined, undefined, undefined, shop)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(userRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('rejects upgrading an account to partner with 403', async () => {
+      delete process.env.PARTNER_SELF_SIGNUP_ENABLED;
+      await expect(service.upgradeToPartner({ sub: 'u1' }, shop)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(userRoleRepo.save).not.toHaveBeenCalled();
+    });
   });
 });
