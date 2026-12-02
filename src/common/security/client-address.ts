@@ -14,7 +14,11 @@ import { BlockList, isIP } from 'node:net';
 //   Cloudflare address. Cloudflare overwrites the header, so a client that talks
 //   to the origin directly cannot choose its key by sending one. Cloudflare
 //   Workers reach origins with a fixed CF-Connecting-IP and share one budget.
+// - If CF-Connecting-IP was repeated or comma-joined, the first valid entry is used.
 // - IPv6 clients are grouped by /64, the smallest prefix a host is usually given.
+// - Ports are stripped. A private, loopback, link-local or otherwise non-global
+//   result, or none at all, means no address budget for that request rather
+//   than one key shared by everyone.
 
 // https://www.cloudflare.com/ips/ (fetched 2026-12). Add a range here if Cloudflare publishes one.
 const cloudflareRanges: Array<[string, number, 'ipv4' | 'ipv6']> = [
@@ -30,9 +34,22 @@ const cloudflareRanges: Array<[string, number, 'ipv4' | 'ipv6']> = [
 const cloudflare = new BlockList();
 for (const [network, prefix, family] of cloudflareRanges) cloudflare.addSubnet(network, prefix, family);
 
+// Addresses that are never one client on the public internet: private, shared
+// carrier NAT, loopback, link-local, documentation, multicast and reserved.
+// A request resolving to one of these has no address budget (never one shared key).
+const nonGlobal = new BlockList();
+for (const [network, prefix] of [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12],
+  ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24],
+  ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4],
+] as const) nonGlobal.addSubnet(network, prefix, 'ipv4');
+for (const [network, prefix] of [
+  ['::', 128], ['::1', 128], ['100::', 64], ['2001:db8::', 32], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8],
+] as const) nonGlobal.addSubnet(network, prefix, 'ipv6');
+
 type RequestLike = { headers: Record<string, string | string[] | undefined>; socket?: { remoteAddress?: string } };
 
-function proxyHops(environment: NodeJS.ProcessEnv): number {
+export function parseProxyHops(environment: NodeJS.ProcessEnv = process.env): number {
   const value = environment.CLIENT_IP_PROXY_HOPS?.trim();
   if (!value) return 1;
   if (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 5) {
@@ -41,15 +58,20 @@ function proxyHops(environment: NodeJS.ProcessEnv): number {
   return Number(value);
 }
 
-function header(request: RequestLike, name: string): string | undefined {
+function entries(request: RequestLike, name: string): string[] {
   const value = request.headers[name];
-  return Array.isArray(value) ? value.join(',') : value;
+  return (Array.isArray(value) ? value.join(',') : value ?? '').split(',').map((entry) => entry.trim()).filter(Boolean);
 }
 
 // Returns the address as a plain IPv4/IPv6 string, or undefined when it is not one.
+// Accepts "1.2.3.4:5678" and "[v6]:port" as proxies sometimes write them.
 function parse(value: string | undefined): string | undefined {
-  let address = value?.trim().replace(/^\[|\]$/g, '').replace(/%.*$/, '');
+  let address = value?.trim();
   if (!address) return undefined;
+  const bracketed = /^\[([^\]]+)\](?::\d{1,5})?$/.exec(address);
+  if (bracketed) address = bracketed[1];
+  else if (/^\d+\.\d+\.\d+\.\d+:\d{1,5}$/.test(address)) address = address.slice(0, address.lastIndexOf(':'));
+  address = address.replace(/%.*$/, '');
   const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
   if (mapped) address = mapped[1];
   return isIP(address) ? address.toLowerCase() : undefined;
@@ -67,22 +89,22 @@ function expandIpv6(address: string): string[] {
   return [...left, ...fill, ...right].map((group) => parseInt(group, 16).toString(16));
 }
 
-function key(address: string): string {
+const family = (address: string) => (isIP(address) === 6 ? 'ipv6' : 'ipv4');
+
+function key(address: string | undefined): string | undefined {
+  if (!address || nonGlobal.check(address, family(address))) return undefined;
   return isIP(address) === 6 ? `${expandIpv6(address).slice(0, 4).join(':')}::/64` : address;
 }
 
-function isCloudflare(address: string): boolean {
-  return cloudflare.check(address, isIP(address) === 6 ? 'ipv6' : 'ipv4');
-}
-
-export function clientAddress(request: RequestLike, environment: NodeJS.ProcessEnv = process.env): string {
-  const hops = proxyHops(environment);
-  const forwarded = (header(request, 'x-forwarded-for') ?? '').split(',').map((entry) => entry.trim()).filter(Boolean);
+// The budget key for the client, or undefined when no globally routed client
+// address is known (the caller then skips the address budget for this request).
+export function clientAddress(request: RequestLike, hops = 1): string | undefined {
+  const forwarded = entries(request, 'x-forwarded-for');
   const edgeHop = forwarded.length ? parse(forwarded[Math.max(0, forwarded.length - hops)]) : undefined;
-  if (edgeHop && isCloudflare(edgeHop)) {
-    const viaCloudflare = parse(header(request, 'cf-connecting-ip'));
-    return key(viaCloudflare ?? edgeHop);
+  if (edgeHop && cloudflare.check(edgeHop, family(edgeHop))) {
+    // Never fall back to the Cloudflare edge itself: it is shared by many clients.
+    const viaCloudflare = entries(request, 'cf-connecting-ip').map(parse).find(Boolean);
+    return key(viaCloudflare);
   }
-  const address = edgeHop ?? parse(request.socket?.remoteAddress);
-  return address ? key(address) : 'unknown';
+  return key(edgeHop ?? parse(request.socket?.remoteAddress));
 }

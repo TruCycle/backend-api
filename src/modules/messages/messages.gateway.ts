@@ -1,6 +1,6 @@
-import { BadRequestException, Inject, Logger, OnModuleDestroy, UnauthorizedException, forwardRef } from '@nestjs/common';
+import { BadRequestException, Inject, Logger, OnModuleDestroy, Optional, UnauthorizedException, forwardRef } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { InjectRepository } from '@nestjs/typeorm';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import {
   ConnectedSocket,
   MessageBody,
@@ -12,8 +12,9 @@ import {
   WsException,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 
+import { RequestRateLimiter } from '../../common/security/request-rate-limit';
 import { SocketAccess } from '../../common/security/socket-access';
 import { safeFailure } from '../../common/utils/safe-log';
 import { AuthSessionsService } from '../auth/auth-sessions.service';
@@ -59,6 +60,7 @@ export class MessagesGateway implements OnGatewayConnection, OnGatewayDisconnect
   private readonly logger = new Logger(MessagesGateway.name);
   private readonly socketUser = new Map<string, string>();
   private readonly access: SocketAccess;
+  private readonly sendBudget: RequestRateLimiter;
 
   constructor(
     jwt: JwtService,
@@ -66,7 +68,11 @@ export class MessagesGateway implements OnGatewayConnection, OnGatewayDisconnect
     @Inject(forwardRef(() => MessagesService)) private readonly messages: MessagesService,
     @InjectRepository(User) users: Repository<User>,
     sessions: AuthSessionsService,
-  ) { this.access = new SocketAccess(jwt, users, sessions); }
+    @Optional() @InjectDataSource() database?: DataSource,
+  ) {
+    this.access = new SocketAccess(jwt, users, sessions);
+    this.sendBudget = new RequestRateLimiter(database);
+  }
 
   onModuleDestroy(): void { this.access.destroy(); }
 
@@ -142,6 +148,12 @@ export class MessagesGateway implements OnGatewayConnection, OnGatewayDisconnect
     // Legacy text-only clients include files: [], which remains supported.
     if (payload.files !== undefined && (!Array.isArray(payload.files) || payload.files.length > 0)) {
       throw new WsException({ status: 503, message: 'Image attachments are unavailable' });
+    }
+    // Same per-account message_send budget as the HTTP routes. Sockets keep their
+    // own per-connection packet budget, so no address budget here.
+    const retryAfter = await this.sendBudget.consume('message_send', { account: userId }, 'fail_open');
+    if (retryAfter !== undefined) {
+      throw new WsException({ status: 429, message: 'Too many requests. Try again shortly.', retryAfter });
     }
 
     // Ensure the sender socket is in the room to receive room-scoped broadcasts

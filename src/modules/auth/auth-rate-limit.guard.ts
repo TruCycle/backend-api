@@ -6,7 +6,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import type { Response } from 'express';
 import { DataSource } from 'typeorm';
 
-import { LimitRequests } from '../../common/security/request-rate-limit';
+import { requestRateMetadata, RequestRateLimitGuard } from '../../common/security/request-rate-limit';
 import { releaseLogFields } from '../../common/utils/safe-log';
 
 const requiredOperations = ['register', 'login', 'google', 'resend', 'reset_request', 'reset_attempt'] as const;
@@ -170,6 +170,10 @@ export class AuthResetEmailLimiter {
 }
 
 // AUTH_RATE_LIMITS caps each operation across all callers; REQUEST_RATE_LIMITS
-// adds a separate budget per client address.
-export const LimitAuthOperation = (operation: Operation) =>
-  applyDecorators(SetMetadata(operationKey, operation), UseGuards(AuthRateLimitGuard), LimitRequests(operation));
+// adds a budget per client address. The address guard runs first, so a request
+// it refuses never spends the global budget.
+export const LimitAuthOperation = (operation: Operation) => applyDecorators(
+  SetMetadata(operationKey, operation),
+  requestRateMetadata(operation),
+  UseGuards(RequestRateLimitGuard, AuthRateLimitGuard),
+);

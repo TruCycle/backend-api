@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 
 import {
-  applyDecorators, CallHandler, ExecutionContext, HttpException, HttpStatus, Injectable, Logger,
+  applyDecorators, CallHandler, CanActivate, ExecutionContext, HttpException, HttpStatus, Injectable, Logger,
   NestInterceptor, Optional, ServiceUnavailableException, SetMetadata, UseInterceptors,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
@@ -12,28 +12,28 @@ import { DataSource } from 'typeorm';
 
 import { releaseLogFields } from '../utils/safe-log';
 
-import { clientAddress } from './client-address';
+import { clientAddress, parseProxyHops } from './client-address';
 
 // Per-address and per-account request budgets (SEC-TC-REL-04), shared by all
-// replicas through Postgres. Off unless REQUEST_RATE_LIMITS is set; '{}' turns
-// on the defaults below, and any operation can be tuned, e.g.
-// REQUEST_RATE_LIMITS='{"qr_scan":{"ip":120}}'. Budgets are hits per minute.
+// replicas through Postgres (migration 038). Off unless REQUEST_RATE_LIMITS is
+// set; '{}' turns on the defaults below, and any value can be tuned, e.g.
+// REQUEST_RATE_LIMITS='{"qr_scan":{"account":200}}'. Budgets are hits per minute.
 // Address budgets are looser than account budgets because many people can
-// share one address (mobile carriers, offices). Socket.IO has its own budget.
+// share one address (mobile carriers, offices, a shop's Wi-Fi).
 type Budget = { ip: number; account?: number };
 const defaults = {
   register: { ip: 10 },
-  login: { ip: 10 },
-  google: { ip: 10 },
-  refresh: { ip: 30 },
+  login: { ip: 20 },
+  google: { ip: 20 },
+  refresh: { ip: 60 },
   resend: { ip: 5 },
   reset_request: { ip: 5 },
   reset_attempt: { ip: 10 },
   claim_create: { ip: 20, account: 10 },
   claim_approve: { ip: 30, account: 20 },
   claim_complete: { ip: 30, account: 20 },
-  qr_scan: { ip: 60, account: 30 },
-  qr_write: { ip: 60, account: 30 },
+  qr_scan: { ip: 240, account: 120 },
+  qr_write: { ip: 240, account: 120 },
   review_create: { ip: 10, account: 5 },
   message_send: { ip: 60, account: 30 },
   profile_update: { ip: 10, account: 5 },
@@ -63,13 +63,14 @@ export function parseRequestRateLimits(value?: string): ReadonlyMap<RequestRateO
 }
 
 // Same shape as the reset-email counter: one row per minute and key, capped at
-// the budget, with up to two expired rows pruned per admitted statement.
-const consume = `WITH bucket AS MATERIALIZED (
+// the budget, with up to two expired rows pruned per statement. The prune bound
+// is a scalar so the scan can use the primary key's leading window_minute.
+const consumeStatement = `WITH bucket AS MATERIALIZED (
   SELECT floor(extract(epoch FROM clock_timestamp()))::bigint AS second
 ), expired AS (
   SELECT counter.window_minute, counter.operation, counter.subject_kind, counter.subject_digest
-  FROM public.request_rate_counter AS counter CROSS JOIN bucket
-  WHERE counter.window_minute < bucket.second / 60 - 1
+  FROM public.request_rate_counter AS counter
+  WHERE counter.window_minute < (SELECT second / 60 - 1 FROM bucket)
   ORDER BY counter.window_minute, counter.operation, counter.subject_kind, counter.subject_digest
   LIMIT 2 FOR UPDATE OF counter SKIP LOCKED
 ), pruned AS (
@@ -87,6 +88,7 @@ SELECT EXISTS(SELECT 1 FROM accepted) AS allowed, (60 - second % 60)::integer AS
 
 const logger = new Logger('RequestRateLimits');
 const lastEvent = new Map<string, number>();
+let reportedMissingAddress = false;
 
 function report(operation: RequestRateOperation, scope: 'ip' | 'account', outcome: 'limited' | 'unavailable') {
   const event = `${operation}:${scope}:${outcome}`;
@@ -97,16 +99,23 @@ function report(operation: RequestRateOperation, scope: 'ip' | 'account', outcom
   logger.warn(JSON.stringify({ event: 'request_rate_limit', operation, scope, outcome, ...releaseLogFields() }));
 }
 
-export function requestRateOperationOf(handler: object): RequestRateOperation | undefined {
-  return Reflect.getMetadata(operationKey, handler);
+// Once per process, and never with the address: the address budget is skipped
+// for requests without a globally routed client address.
+function reportMissingAddress() {
+  if (reportedMissingAddress) return;
+  reportedMissingAddress = true;
+  logger.warn(JSON.stringify({ event: 'request_rate_limit', scope: 'ip', outcome: 'no_client_address', ...releaseLogFields() }));
 }
 
-@Injectable()
-export class RequestRateLimitInterceptor implements NestInterceptor {
+export type FailureMode = 'fail_open' | 'fail_closed';
+
+/** Shared budget check. Returns undefined when admitted, or the Retry-After seconds when refused. */
+export class RequestRateLimiter {
   private readonly limits = parseRequestRateLimits(process.env.REQUEST_RATE_LIMITS);
   private readonly key?: Buffer;
+  readonly proxyHops: number = 1;
 
-  constructor(private readonly reflector: Reflector, @Optional() @InjectDataSource() private readonly database?: DataSource) {
+  constructor(private readonly database?: DataSource) {
     if (!this.limits.size) return;
     if (process.env.DB_LOGGING === 'true') throw new Error('REQUEST_RATE_LIMITS requires DB_LOGGING=false');
     const key = process.env.REQUEST_RATE_LIMIT_KEY;
@@ -114,46 +123,103 @@ export class RequestRateLimitInterceptor implements NestInterceptor {
       throw new Error('REQUEST_RATE_LIMIT_KEY must be a random 32-byte key in hexadecimal');
     }
     this.key = Buffer.from(key, 'hex');
+    this.proxyHops = parseProxyHops(process.env);
   }
 
-  intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
-    const operation = this.reflector.get<RequestRateOperation>(operationKey, context.getHandler());
-    const budget = operation && this.limits.get(operation);
-    if (!budget || !this.key) return next.handle();
-    return from(this.enforce(operation, budget, context)).pipe(switchMap(() => next.handle()));
-  }
+  get enabled(): boolean { return Boolean(this.key); }
 
-  private async enforce(operation: RequestRateOperation, budget: Budget, context: ExecutionContext) {
-    const http = context.switchToHttp();
-    const request = http.getRequest();
-    const response = http.getResponse<Response>();
-    await this.consume(operation, 'ip', clientAddress(request), budget.ip, response);
-    const account = request.user?.sub;
-    if (budget.account && typeof account === 'string' && account) {
-      await this.consume(operation, 'account', account, budget.account, response);
+  // The account is checked first, so a request its account budget refuses does
+  // not also spend the (shared) address budget.
+  async consume(operation: RequestRateOperation, subjects: { account?: string; address?: string }, mode: FailureMode): Promise<number | undefined> {
+    const budget = this.key && this.limits.get(operation);
+    if (!budget) return undefined;
+    const steps: Array<['account' | 'ip', string, number]> = [];
+    if (budget.account && subjects.account) steps.push(['account', subjects.account, budget.account]);
+    if ('address' in subjects) {
+      if (subjects.address) steps.push(['ip', subjects.address, budget.ip]);
+      else reportMissingAddress();
     }
+    for (const [scope, subject, limit] of steps) {
+      const retryAfter = await this.consumeOne(operation, scope, subject, limit, mode);
+      if (retryAfter !== undefined) return retryAfter;
+    }
+    return undefined;
   }
 
-  private async consume(operation: RequestRateOperation, scope: 'ip' | 'account', subject: string, limit: number, response: Response) {
+  private async consumeOne(operation: RequestRateOperation, scope: 'ip' | 'account', subject: string, limit: number, mode: FailureMode) {
     // Keyed digest: the table never holds an address or account id.
     const digest = createHmac('sha256', this.key!).update(`${operation}:${scope}:${subject}`).digest();
     let result: { allowed?: unknown; retry_after?: unknown } | undefined;
     try {
-      result = (await this.database?.query(consume, [operation, scope, digest, limit]))?.[0];
+      result = (await this.database?.query(consumeStatement, [operation, scope, digest, limit]))?.[0];
     } catch {
       result = undefined;
     }
     if (!result || typeof result.allowed !== 'boolean' || typeof result.retry_after !== 'number' ||
         !Number.isInteger(result.retry_after) || result.retry_after < 1 || result.retry_after > 60) {
       report(operation, scope, 'unavailable');
-      throw new ServiceUnavailableException('Temporarily unavailable. Try again shortly.');
+      if (mode === 'fail_closed') throw new ServiceUnavailableException('Temporarily unavailable. Try again shortly.');
+      return undefined;
     }
-    if (result.allowed) return;
+    if (result.allowed) return undefined;
     report(operation, scope, 'limited');
-    response.setHeader('Retry-After', String(result.retry_after));
-    throw new HttpException('Too many requests. Try again shortly.', HttpStatus.TOO_MANY_REQUESTS);
+    return result.retry_after;
+  }
+}
+
+function tooManyRequests(response: Response, retryAfter: number): HttpException {
+  response.setHeader('Retry-After', String(retryAfter));
+  return new HttpException('Too many requests. Try again shortly.', HttpStatus.TOO_MANY_REQUESTS);
+}
+
+export function requestRateOperationOf(handler: object): RequestRateOperation | undefined {
+  return Reflect.getMetadata(operationKey, handler);
+}
+
+export const requestRateMetadata = (operation: RequestRateOperation) => SetMetadata(operationKey, operation);
+
+/** Ordinary routes: runs after the auth guards, so the signed-in account is known. Fails open. */
+@Injectable()
+export class RequestRateLimitInterceptor implements NestInterceptor {
+  private readonly limiter: RequestRateLimiter;
+
+  constructor(private readonly reflector: Reflector, @Optional() @InjectDataSource() database?: DataSource) {
+    this.limiter = new RequestRateLimiter(database);
+  }
+
+  intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
+    const operation = this.reflector.get<RequestRateOperation>(operationKey, context.getHandler());
+    if (!operation || !this.limiter.enabled) return next.handle();
+    return from(this.enforce(operation, context)).pipe(switchMap(() => next.handle()));
+  }
+
+  private async enforce(operation: RequestRateOperation, context: ExecutionContext) {
+    const http = context.switchToHttp();
+    const request = http.getRequest();
+    const account = typeof request.user?.sub === 'string' && request.user.sub ? request.user.sub : undefined;
+    const retryAfter = await this.limiter.consume(operation, { account, address: clientAddress(request, this.limiter.proxyHops) }, 'fail_open');
+    if (retryAfter !== undefined) throw tooManyRequests(http.getResponse<Response>(), retryAfter);
+  }
+}
+
+/** Auth routes: an address budget ordered before AuthRateLimitGuard. Fails closed, as auth does today. */
+@Injectable()
+export class RequestRateLimitGuard implements CanActivate {
+  private readonly limiter: RequestRateLimiter;
+
+  constructor(private readonly reflector: Reflector, @Optional() @InjectDataSource() database?: DataSource) {
+    this.limiter = new RequestRateLimiter(database);
+  }
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const operation = this.reflector.get<RequestRateOperation>(operationKey, context.getHandler());
+    if (!operation || !this.limiter.enabled) return true;
+    const http = context.switchToHttp();
+    const retryAfter = await this.limiter.consume(operation, { address: clientAddress(http.getRequest(), this.limiter.proxyHops) }, 'fail_closed');
+    if (retryAfter !== undefined) throw tooManyRequests(http.getResponse<Response>(), retryAfter);
+    return true;
   }
 }
 
 export const LimitRequests = (operation: RequestRateOperation) =>
-  applyDecorators(SetMetadata(operationKey, operation), UseInterceptors(RequestRateLimitInterceptor));
+  applyDecorators(requestRateMetadata(operation), UseInterceptors(RequestRateLimitInterceptor));
