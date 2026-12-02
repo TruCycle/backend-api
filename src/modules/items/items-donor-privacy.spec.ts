@@ -28,7 +28,7 @@ function queryMock() {
     addOrderBy: jest.fn().mockReturnThis(), offset: jest.fn().mockReturnThis(),
     limit: jest.fn().mockReturnThis(), setParameters: jest.fn().mockReturnThis(),
     leftJoin: jest.fn().mockReturnThis(), leftJoinAndSelect: jest.fn().mockReturnThis(), skip: jest.fn().mockReturnThis(), take: jest.fn().mockReturnThis(),
-    getManyAndCount: jest.fn(), getMany: jest.fn(), getRawMany: jest.fn(), getRawOne: jest.fn(),
+    getManyAndCount: jest.fn(), getMany: jest.fn(), getRawMany: jest.fn(), getRawOne: jest.fn(), getCount: jest.fn(),
   };
 }
 
@@ -219,6 +219,9 @@ describe.each(['real names', 'email fallback'])('Public donor privacy with %s', 
   });
 
   it('keeps unavailable impact sums distinct from an explicit zero', async () => {
+    const completedClaims = queryMock();
+    completedClaims.getCount.mockResolvedValue(0);
+    claims.createQueryBuilder.mockReturnValue(completedClaims);
     itemQuery.getRawOne
       .mockResolvedValueOnce({ total_co2: null, exchange_count: 1, donate_count: 0 })
       .mockResolvedValueOnce({ monthly_co2: null });
