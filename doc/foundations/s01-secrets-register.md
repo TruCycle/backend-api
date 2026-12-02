@@ -96,8 +96,8 @@ Rotate in this order. Each step is independent once the one before it is checked
 |---|---|---|
 | R1 | Cloudinary (§4) | Possibly exposed in a public build environment. No downtime. |
 | R2 | Supabase production DB password plus Railway `DB_PASS` | Highest impact. Also needed if the old staging service held it (S02 step 0). |
-| R3 | `JWT_SECRET` | Forces every user to sign in again. **Do it in the coordinated release window**, because that release already logs everyone out (`closeout-plan.md`, R2). |
-| R4 | `VISION_WORKER_SECRET` (API plus Worker) | New value with the Vision Worker release (R15 ordering) |
+| R3 | `JWT_SECRET` | Forces every user to sign in again. If the coordinated release window is still open, do it there, because that release already logs everyone out (`closeout-plan.md`, R2). Backend #11 and frontend #25 were both merged on 2 Dec 2026. If that release is already live, this rotation is a **second forced logout**: announce it, and pick a quiet time. |
+| R4 | `VISION_WORKER_SECRET` (API plus Worker) | A new value when the Vision Worker PR is deployed. Once the released API is live and sends the bearer token, the only rule is that the Worker and the API hold the same value. Before that, R15 applies: never put the secret on the Worker before the API sends it. |
 | R5 | `BREVO_API_KEY`, `RESEND_API_KEY` | Provider consoles support several keys. Create new, deploy, delete old. |
 | R6 | `CLIMATIQ_API_KEY` | Low impact |
 | R7 | `AUTH_RESET_EMAIL_LIMIT_KEY`, `AUTH_EMAIL_OUTBOX_KEY` | Only when the features are on. Drain the outbox first. |
@@ -112,14 +112,14 @@ Pick a low-traffic time. Do it from one browser with two tabs, and allow about 1
 2. **Railway tab:** production API service → Variables → edit `DB_PASS` to the new value, but **don't deploy yet**. Railway stages variable changes until you press *Deploy*.
 3. **Supabase tab:** project `zrqysqvfwdfwsougjdkj` → Project Settings → Database → **Reset database password** → paste the new value → confirm.
 4. **Within the same minute**, press **Deploy** on the staged Railway change.
-5. What happens meanwhile: the running deployment's **existing** pooled connections usually keep working. **New** connections fail until the new deployment is live, so expect a short window of possible 5xx responses. Railway keeps the old deployment serving until the new one passes its health check.
+5. What happens meanwhile: the running deployment's **existing** pooled connections usually keep working. **New** connections fail until the new deployment is live, so expect a short window of possible 5xx responses. Railway keeps the old deployment serving until the new one is healthy **only if a health check is configured** on the service. Point it at `/health/ready` (`merge-runbook.md` §2). Without one, a deployment that can't connect can still go live.
 6. Check: the new deployment is *Active*, `GET https://api.trucycle.co.uk/health/ready` returns 200, and a login works.
 7. Update every other holder of the password: your password manager entry, and any local scripts (the `migrate-windows.md` prompt takes it at run time, so there's nothing to update there). If the old staging service held it, it should already be gone (S02 step 9).
 8. **If step 6 fails:** reset the Supabase password again to the value Railway now holds (both sides then match), or set Railway back to the old value and reset Supabase to it. Never leave the two out of step.
 
 ### Procedure R3: `JWT_SECRET` (Ade)
 
-Generate 64 random bytes (`openssl rand -base64 64`). Set the new value in Railway in the release window, and deploy. Every access and refresh token becomes invalid immediately, and users sign in again. There is no dual-key support, so it can't be rotated without logging everyone out.
+Generate 64 random bytes (`openssl rand -base64 64`). Set the new value in Railway and deploy, either in the release window or at an announced quiet time (see R3 above). Every access and refresh token becomes invalid immediately, and users sign in again. There is no dual-key support, so it can't be rotated without logging everyone out.
 
 ### Procedure R4: `VISION_WORKER_SECRET` (Ade)
 

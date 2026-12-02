@@ -7,7 +7,7 @@
 ## 1. Today
 
 - `web-frontend` `SignupPage.tsx` shows the passive line *"By continuing, you agree to our Terms of Service and Privacy Policy"*, without links and without a checkbox. Nothing is recorded.
-- Accounts are also created by **Google sign-in**: the button on `/signup`, One Tap on `/signup` and `/login`, and `POST /auth/google` with only an `id_token`. That path shows no terms text at all.
+- Accounts are also created by **Google sign-in**: the button on `/signup`, and One Tap on `/signup`, `/login` and the home page (`useGoogleOneTap`). All of them call `POST /auth/google` with only an `id_token`. That path shows no terms text at all.
 - `/terms`, `/privacy` and `/cookies` pages exist.
 - Analytics consent is separate and **device-level**: `tc-tracking-consent` in `localStorage` (`trackingConsent.ts`), set from `TrackingConsentBanner`, with 20-day re-prompts after a rejection. It is not linked to an account.
 

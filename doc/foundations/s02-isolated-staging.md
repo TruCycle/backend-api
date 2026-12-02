@@ -158,7 +158,7 @@ Keep `workers_dev: false` and `preview_urls: false` in `workers/staging-web/wran
 
 ## Step 6. Staging Vision Worker (Ade, optional)
 
-Only after the Vision Worker PR is merged (web-frontend PR "Vision Worker: per-IP rate limit and tests"):
+Only after the Vision Worker PR is merged ([TruCycle/web-frontend#28](https://github.com/TruCycle/web-frontend/pull/28)):
 
 ```powershell
 Set-Location workers/imgrc
@@ -168,7 +168,7 @@ npx wrangler deploy --env staging
 
 Set the same value as the staging API's `VISION_WORKER_SECRET`, and set the API's `VISION_WORKER_URL` to the Worker's URL.
 
-## Step 7. Applying migrations to staging
+## Step 7. Applying migrations to staging (Ade)
 
 Use exactly the pattern in [`../release/migrate-windows.md`](../release/migrate-windows.md), with these changes:
 
