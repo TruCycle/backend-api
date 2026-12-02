@@ -84,7 +84,7 @@ PGOPTIONS='-c lock_timeout=5s' npm run migration:run -- --apply --expect AddGoog
 
 This list assumes the ledger ends at **026**. If it ends at 027, drop the first name. That case was not rehearsed, so rehearse it locally first.
 
-Run the CLI **as the backend's runtime database role**, or as a role whose tables that role can use. Export the production database variables in the shell first, because the CLI no longer reads `.env`.
+Run the CLI **as the backend's runtime database role**, or as a role whose tables that role can use. Set the production database variables in the shell, from a fresh clone with **no `.env`**: the CLI loads `.env` when one exists, but shell variables take precedence. **Windows PowerShell:** follow `migrate-windows.md` step by step.
 
 Then check:
 
