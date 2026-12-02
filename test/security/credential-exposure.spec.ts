@@ -1,4 +1,6 @@
-import { CallHandler, ExecutionContext } from '@nestjs/common';
+import { Readable } from 'stream';
+
+import { CallHandler, ExecutionContext, StreamableFile } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { firstValueFrom, of } from 'rxjs';
 import { getMetadataArgsStorage } from 'typeorm';
@@ -38,6 +40,42 @@ describe('stripPrivateFields', () => {
   });
 });
 
+describe('stripPrivateFields edge cases', () => {
+  it('sanitises an object reached twice through shared references', () => {
+    const user = { id: 'u', passwordHash: MARKER, googleId: 'g' };
+    const output = stripPrivateFields({ a: user, b: user, list: [user] }) as Record<string, any>;
+    expect(JSON.stringify(output)).not.toContain(MARKER);
+    expect(output.b).toEqual({ id: 'u' });
+    expect(output.list[0]).toEqual({ id: 'u' });
+  });
+
+  it('handles cycles without throwing', () => {
+    const node: Record<string, unknown> = { id: 'n', passwordHash: MARKER };
+    node.self = node;
+    const output = stripPrivateFields(node) as Record<string, any>;
+    expect(output.passwordHash).toBeUndefined();
+    expect(output.self).toBe(output);
+  });
+
+  it('returns streams, files and other non-plain objects unchanged', () => {
+    const file = new StreamableFile(Buffer.from([0x89, 0x50, 0x4e, 0x47]), { type: 'image/png' });
+    const stream = Readable.from(['x']);
+    const map = new Map([['k', 'v']]);
+    expect(stripPrivateFields(file)).toBe(file);
+    expect(stripPrivateFields(stream)).toBe(stream);
+    expect(stripPrivateFields(map)).toBe(map);
+    expect(stripPrivateFields({ file }).file).toBe(file);
+  });
+
+  it('sanitises TypeORM entity instances', () => {
+    const entity = Object.assign(new User(), { id: 'u', email: 'a@example.com', passwordHash: MARKER, googleId: 'g' });
+    const output = stripPrivateFields({ user: entity }) as Record<string, any>;
+    expect(JSON.stringify(output)).not.toContain(MARKER);
+    expect(output.user).not.toHaveProperty('googleId');
+    expect(output.user.email).toBe('a@example.com');
+  });
+});
+
 describe('ResponseInterceptor strips private fields from every response', () => {
   const context = (skip: boolean) => ({
     switchToHttp: () => ({ getResponse: () => ({ statusCode: 200 }) }),
@@ -47,6 +85,12 @@ describe('ResponseInterceptor strips private fields from every response', () => 
   }) as unknown as ExecutionContext;
   const reflector = (skip: boolean) => ({ getAllAndOverride: () => skip }) as unknown as Reflector;
   const handler = (body: unknown): CallHandler => ({ handle: () => of(body) });
+
+  it('passes a StreamableFile through on an envelope-skipping route', async () => {
+    const file = new StreamableFile(Buffer.from([0x89, 0x50, 0x4e, 0x47]), { type: 'image/png' });
+    const result = await firstValueFrom(new ResponseInterceptor(reflector(true)).intercept(context(true), handler(file)));
+    expect(result).toBe(file);
+  });
 
   it.each([false, true])('envelope skipped: %s', async (skip) => {
     const body = { user: { id: 'u1', email: 'a@example.com', passwordHash: MARKER, resetOtpHash: MARKER } };

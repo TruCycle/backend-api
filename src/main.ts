@@ -1,13 +1,10 @@
 import 'reflect-metadata';
-import { ValidationPipe } from '@nestjs/common';
-import { NestFactory, Reflector } from '@nestjs/core';
+import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 
+import { configureApp } from './app-setup';
 import { AppModule } from './app.module';
-import { HttpExceptionFilter } from './common/filters/http-exception.filter';
-import { setupApiDocs } from './common/security/api-docs';
-import { allowedOrigins, apiDocsEnabled } from './common/security/http-exposure';
-import { ResponseInterceptor } from './common/interceptors/response.interceptor';
+import { apiDocsEnabled } from './common/security/http-exposure';
 import { safeFailure } from './common/utils/safe-log';
 
 async function bootstrap() {
@@ -15,23 +12,7 @@ async function bootstrap() {
     bufferLogs: true,
   });
 
-  // CORS: explicit origins only, never a wildcard (see http-exposure.ts).
-  app.enableCors({ origin: allowedOrigins(), credentials: false });
-
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-      transformOptions: { enableImplicitConversion: true },
-    }),
-  );
-  app.useGlobalFilters(new HttpExceptionFilter());
-  const reflector = app.get(Reflector);
-  app.useGlobalInterceptors(new ResponseInterceptor(reflector));
-
-  // API docs are off unless API_DOCS_ENABLED=true (production leaves it unset).
-  if (apiDocsEnabled()) setupApiDocs(app);
+  configureApp(app);
 
   const port = process.env.PORT ? Number(process.env.PORT) : 3000;
   await app.listen(port);

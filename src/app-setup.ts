@@ -1,0 +1,41 @@
+import * as fs from 'fs';
+import * as path from 'path';
+
+import { ValidationPipe } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
+
+import { HttpExceptionFilter } from './common/filters/http-exception.filter';
+import { ResponseInterceptor } from './common/interceptors/response.interceptor';
+import { setupApiDocs } from './common/security/api-docs';
+import { allowedOrigins, apiDocsEnabled } from './common/security/http-exposure';
+
+// Everything main.ts applies to the HTTP app, in one place so tests boot the
+// same configuration rather than a copy of it.
+export function configureApp(app: NestExpressApplication, environment: NodeJS.ProcessEnv = process.env): void {
+  // CORS: explicit origins only, never a wildcard (see http-exposure.ts).
+  app.enableCors({ origin: allowedOrigins(environment), credentials: false });
+
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+      transformOptions: { enableImplicitConversion: true },
+    }),
+  );
+  app.useGlobalFilters(new HttpExceptionFilter());
+  app.useGlobalInterceptors(new ResponseInterceptor(app.get(Reflector)));
+
+  // Images referenced by transactional emails (EmailService rewrites them to
+  // ${BACKEND_BASE_URL}/email-assets/...). Always served; nothing else in public/ is.
+  for (const dir of [path.join(process.cwd(), 'public', 'email-assets'), path.join(__dirname, '..', 'public', 'email-assets')]) {
+    if (fs.existsSync(dir)) {
+      app.useStaticAssets(dir, { prefix: '/email-assets/' });
+      break;
+    }
+  }
+
+  // API docs are off unless API_DOCS_ENABLED=true (production leaves it unset).
+  if (apiDocsEnabled(environment)) setupApiDocs(app);
+}
