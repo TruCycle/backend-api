@@ -30,10 +30,10 @@ describe('POST /qr/scan checks the item, the claim and the caller', () => {
         QrService,
         { provide: ClaimsService, useValue: {} },
         { provide: NearbyItemsAlertService, useValue: {} },
-        { provide: getRepositoryToken(Item), useValue: { findOne: jest.fn(async () => item) } },
-        { provide: getRepositoryToken(Claim), useValue: { findOne: jest.fn(async () => claim) } },
+        { provide: getRepositoryToken(Item), useValue: { findOne: jest.fn(async ({ where }: any) => (item && where?.id === item.id ? item : null)) } },
+        { provide: getRepositoryToken(Claim), useValue: { findOne: jest.fn(async ({ where }: any) => (claim && where?.item?.id === item?.id && where?.status === claim.status ? claim : null)) } },
         { provide: getRepositoryToken(User), useValue: { findOne: jest.fn(async ({ where }: any) => ({ id: where.id, status: UserStatus.ACTIVE })) } },
-        { provide: getRepositoryToken(Shop), useValue: { findOne: jest.fn(async () => ({ id: SHOP, owner: { id: ids.partner } })) } },
+        { provide: getRepositoryToken(Shop), useValue: { findOne: jest.fn(async ({ where }: any) => (where?.id === SHOP ? { id: SHOP, owner: { id: ids.partner } } : null)) } },
       ],
     })
       .overrideGuard(JwtAuthGuard)
@@ -57,6 +57,11 @@ describe('POST /qr/scan checks the item, the claim and the caller', () => {
   it('accepts the approved collector scanning the item QR (URL or bare id)', async () => {
     await scan({ qrPayload: urlPayload }).expect(201);
     await scan({ qrPayload: ITEM }).expect(201);
+  });
+
+  it('accepts an item QR whose base URL carries a path prefix', async () => {
+    await scan({ qrPayload: `https://api.trucycle.co.uk/api/qr/item/${ITEM}/view` }).expect(201);
+    await scan({ qrPayload: `https://api.trucycle.co.uk/qr/item/${ITEM}/view/extra` }).expect(400);
   });
 
   it('accepts the donor', async () => {

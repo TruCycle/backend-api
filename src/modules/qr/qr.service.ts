@@ -121,8 +121,18 @@ export class QrService {
     }
   }
 
+  // A partner acts only at a shop they own; admin and facility staff are not
+  // limited to one shop. Same 403 whether the shop exists or not.
+  private async ensureActsAtShop(payload: any, actorId: string, shopId: string): Promise<void> {
+    if (userHasAnyRole(payload, [RoleCode.ADMIN, RoleCode.FACILITY])) return;
+    const shop = await this.shops.findOne({ where: { id: shopId }, relations: { owner: true } });
+    if (!shop || shop.owner?.id !== actorId) {
+      throw new ForbiddenException('You can only scan items at your own shop');
+    }
+  }
+
   async viewItem(authPayload: any, rawItemId: string) {
-    await this.resolveActor(authPayload);
+    const actor = await this.resolveActor(authPayload);
 
     const itemId = typeof rawItemId === 'string' ? rawItemId.trim() : '';
     if (!itemId) {
@@ -135,7 +145,7 @@ export class QrService {
       const itemRepo = manager.getRepository(Item);
       const claimRepo = manager.getRepository(Claim);
 
-      const item = await itemRepo.findOne({ where: { id: itemId } });
+      const item = await itemRepo.findOne({ where: { id: itemId }, relations: { donor: true } });
       if (!item) {
         throw new NotFoundException('Item not found');
       }
@@ -148,6 +158,14 @@ export class QrService {
         order: { createdAt: 'DESC' },
         relations: { collector: true },
       });
+
+      // Staff roles keep their console access; anyone else must be a party
+      // to the item. Same 404 as a missing item, so ids cannot be probed.
+      const isStaff = userHasAnyRole(authPayload, [RoleCode.ADMIN, RoleCode.FACILITY, RoleCode.PARTNER]);
+      const isParty = item.donor?.id === actor.user.id || claim?.collector?.id === actor.user.id;
+      if (!isStaff && !isParty) {
+        throw new NotFoundException('Item not found');
+      }
 
       await recordScanEvent(manager, item.id, ScanType.ITEM_VIEW, null, now);
       const scanEvents = await fetchScanEvents(manager, item.id);
@@ -176,7 +194,7 @@ export class QrService {
     rawAction?: string,
     rawReason?: string,
   ) {
-    await this.resolveActor(authPayload);
+    const actor = await this.resolveActor(authPayload);
     this.ensureFacilityActor(authPayload);
 
     const itemId = typeof rawItemId === 'string' ? rawItemId.trim() : '';
@@ -188,6 +206,7 @@ export class QrService {
     if (!shopId) {
       throw new BadRequestException('shop_id is required');
     }
+    await this.ensureActsAtShop(authPayload, actor.user.id, shopId);
 
     const action =
       typeof rawAction === 'string' && rawAction.trim() ? rawAction.trim().toLowerCase() : 'accept';
@@ -283,7 +302,7 @@ export class QrService {
   }
 
   async registerRecycleIn(authPayload: any, rawItemId: string, rawShopId: string) {
-    await this.resolveActor(authPayload);
+    const actor = await this.resolveActor(authPayload);
     this.ensureLogisticsActor(authPayload);
 
     const itemId = typeof rawItemId === 'string' ? rawItemId.trim() : '';
@@ -295,6 +314,7 @@ export class QrService {
     if (!shopId) {
       throw new BadRequestException('shop_id is required');
     }
+    await this.ensureActsAtShop(authPayload, actor.user.id, shopId);
 
     const scanDate = new Date();
 
@@ -348,7 +368,7 @@ export class QrService {
   }
 
   async registerRecycleOut(authPayload: any, rawItemId: string, rawShopId: string) {
-    await this.resolveActor(authPayload);
+    const actor = await this.resolveActor(authPayload);
     this.ensureLogisticsActor(authPayload);
 
     const itemId = typeof rawItemId === 'string' ? rawItemId.trim() : '';
@@ -360,6 +380,7 @@ export class QrService {
     if (!shopId) {
       throw new BadRequestException('shop_id is required');
     }
+    await this.ensureActsAtShop(authPayload, actor.user.id, shopId);
 
     const scanDate = new Date();
 
@@ -413,13 +434,14 @@ export class QrService {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 // Item QR codes encode either `<base>/qr/item/<uuid>/view` or the bare item id.
+// BACKEND_BASE_URL may carry a path prefix (e.g. /api), so match the path's end.
 export function parseItemQrPayload(payload: string): string | null {
   const value = typeof payload === 'string' ? payload.trim() : '';
   if (UUID.test(value)) return value.toLowerCase();
   try {
     const url = new URL(value);
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
-    const match = url.pathname.match(/^\/qr\/item\/([^/]+)\/view\/?$/);
+    const match = url.pathname.match(/\/qr\/item\/([^/]+)\/view\/?$/);
     return match && UUID.test(match[1]) ? match[1].toLowerCase() : null;
   } catch {
     return null;
