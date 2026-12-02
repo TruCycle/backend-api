@@ -27,6 +27,17 @@ async function boot(environment: NodeJS.ProcessEnv): Promise<INestApplication> {
   return app;
 }
 
+// Headers every response must carry. The CSP is deliberately only
+// frame-ancestors so Swagger UI (when enabled) can still load its scripts.
+function expectSecurityHeaders(headers: Record<string, string | string[] | undefined>): void {
+  expect(headers['x-powered-by']).toBeUndefined();
+  expect(headers['x-content-type-options']).toBe('nosniff');
+  expect(headers['x-frame-options']).toBe('DENY');
+  expect(headers['content-security-policy']).toBe("frame-ancestors 'none'");
+  expect(headers['referrer-policy']).toBe('no-referrer');
+  expect(headers['strict-transport-security']).toBeUndefined();
+}
+
 describe('HTTP app configuration (configureApp)', () => {
   it('serves no docs or OpenAPI routes when API_DOCS_ENABLED is unset (production)', async () => {
     const app = await boot({});
@@ -56,6 +67,32 @@ describe('HTTP app configuration (configureApp)', () => {
       res.on('end', () => done(null, Buffer.concat(chunks)));
     }).expect(200).expect('Content-Type', /image\/png/);
     expect(Buffer.compare(response.body as Buffer, PNG)).toBe(0);
+    await app.close();
+  });
+
+  it('sends security headers and no x-powered-by on API responses, errors and preflights', async () => {
+    const app = await boot({ CORS_ORIGINS: 'https://trucycle.co.uk' });
+    const server = app.getHttpServer();
+    const responses = [
+      await request(server).get('/probe').expect(200),
+      await request(server).get('/does-not-exist').expect(404),
+      await request(server).options('/probe').set('Origin', 'https://trucycle.co.uk').set('Access-Control-Request-Method', 'GET'),
+      await request(server).get('/email-assets/logo.png').expect(200).expect('Content-Type', /image\/png/),
+      await request(server).get('/probe/image').expect(200).expect('Content-Type', /image\/png/),
+    ];
+    for (const response of responses) expectSecurityHeaders(response.headers);
+    await app.close();
+  });
+
+  it('still serves Swagger UI and its assets with correct types when docs are enabled', async () => {
+    const app = await boot({ API_DOCS_ENABLED: 'true' });
+    const server = app.getHttpServer();
+    const page = await request(server).get('/docs/').expect(200).expect('Content-Type', /text\/html/);
+    expectSecurityHeaders(page.headers);
+    await request(server).get('/docs/swagger-ui-bundle.js').expect(200).expect('Content-Type', /javascript/);
+    await request(server).get('/docs/swagger-ui-init.js').expect(200).expect('Content-Type', /javascript/);
+    await request(server).get('/docs/swagger-ui.css').expect(200).expect('Content-Type', /text\/css/);
+    await request(server).get('/swagger-custom.js').expect(200).expect('Content-Type', /javascript/);
     await app.close();
   });
 
