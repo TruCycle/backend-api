@@ -150,3 +150,7 @@ Before merging, confirm with the owner:
 - Turn feature flags on one per window: rate limits, then reset-email limits, then the outbox.
 - Record the evidence on DEP-291 and close the packages on production evidence only.
 - Close #18 if the owner agrees.
+
+## Release-window note (2 Dec 2026)
+
+GitHub did not start the `pull_request` CI run for `6ce3e61`, a docs-only commit; the pull-request event appears to have been lost. `checks` was dispatched manually on the PR branch and passed (run 46943522166), but the PR merge state stayed `blocked`. This docs-only commit sends a fresh pull-request event. The code is unchanged from the gate-tested `991bf81`.
