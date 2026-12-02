@@ -138,6 +138,7 @@ describe('QA fixture cleanup (admin only, flag gated)', () => {
       delete process.env.QA_FIXTURE_CREATED_BEFORE;
       await expect(service.run(ADMIN_ID, { confirm: false })).rejects.toBeInstanceOf(ServiceUnavailableException);
       expect(query).not.toHaveBeenCalled();
+      expect(auditEntries()).toEqual([expect.objectContaining({ actor_id: ADMIN_ID, dry_run: true, outcome: 'refused', reason: 'misconfigured' })]);
     });
   });
 

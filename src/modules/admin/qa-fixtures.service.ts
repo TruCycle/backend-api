@@ -111,7 +111,7 @@ export class QaFixturesService {
     if (!config.enabled) throw new NotFoundException();
     const actor = await this.assertAdmin(actorId);
     if (!config.valid) {
-      this.audit(actor, options.confirm, 'refused', { reason: 'misconfigured' });
+      this.audit(actor, !options.confirm, 'refused', { reason: 'misconfigured' });
       throw new ServiceUnavailableException('QA fixture cleanup is enabled but not configured correctly. Nothing was removed.');
     }
     const matching: Matching = { emails: config.emails, createdBefore: config.createdBefore };
