@@ -58,9 +58,15 @@ describe('Donor listed items expose every claim (SEC-TC-REL-08)', () => {
   };
   const claims = { find: jest.fn() };
   let service: ItemsService;
+  // Pin the handoff flag off: the legacy single-claim choice applies only while it is off.
+  const previousFlag = process.env.HANDOFF_V2_ENABLED;
+  afterAll(() => {
+    if (previousFlag === undefined) delete process.env.HANDOFF_V2_ENABLED; else process.env.HANDOFF_V2_ENABLED = previousFlag;
+  });
 
   beforeEach(() => {
     jest.clearAllMocks();
+    delete process.env.HANDOFF_V2_ENABLED;
     builder.getManyAndCount.mockResolvedValue([[lamp, chair, empty], 3]);
     claims.find.mockResolvedValue(rows);
     service = new ItemsService(
@@ -108,5 +114,29 @@ describe('Donor listed items expose every claim (SEC-TC-REL-08)', () => {
     const json = JSON.stringify(Object.values(items));
     expect(json).not.toContain('private.test');
     expect(json).not.toContain('+447700900123');
+  });
+
+  it.each([undefined, 'false'])('keeps the legacy choice with the handoff flag %s', async (flag) => {
+    if (flag === undefined) delete process.env.HANDOFF_V2_ENABLED; else process.env.HANDOFF_V2_ENABLED = flag;
+    expect((await listed()).lamp.claim?.id).toBe('done');
+  });
+
+  it('never derives a collector name from the email when the collector has no name', async () => {
+    const unnamed = claim('unnamed', chair, ClaimStatus.PENDING_APPROVAL, '2026-11-08T00:00:00Z');
+    Object.assign(unnamed.collector, { firstName: null, lastName: '  ', email: 'secret.local@x.com' });
+    claims.find.mockResolvedValue([rows[2], unnamed]);
+
+    const { chair: item } = await listed();
+    const names = [item.claim?.collector?.name, ...(item.claims as Array<{ collector: { name: string } }>).map((entry) => entry.collector.name)];
+
+    expect(item.claim?.id).toBe('unnamed');
+    expect(names).toEqual(['TruCycle member', 'Col chair-pending', 'TruCycle member']);
+    for (const name of names) {
+      expect(name).not.toContain('secret');
+      expect(name).not.toContain('@');
+    }
+    const json = JSON.stringify(item);
+    expect(json).not.toMatch(/"(email|phone)"/);
+    expect(json).not.toContain('x.com');
   });
 });

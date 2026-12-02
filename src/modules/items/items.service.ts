@@ -410,7 +410,9 @@ export class ItemsService {
     const claimMap = new Map<string, Claim>(claimRows.map((claim) => [claim.item.id, claim]));
 
     const dropoffMap = await this.loadDropoffLocations(rows.map((item) => item.dropoffLocationId));
-    // `claim` above keeps its legacy single-claim choice; `claims` lists every claim (SEC-TC-REL-08).
+    // `claim` keeps the legacy single-claim choice (last row) while the handoff flag is off;
+    // `claims` lists every claim (SEC-TC-REL-08). With the flag on, `claim` may differ from
+    // claims[0] when no claim is approved.
     const claimsByItem = groupDonorItemClaims(claimRows);
 
     const items = rows.map((item) => {
@@ -856,11 +858,20 @@ export class ItemsService {
       collector: collector
         ? {
           id: collector.id,
-          name: this.displayName(collector),
+          name: this.donorFacingCollectorName(collector),
           profile_image: collector.profileImageUrl ?? null,
         }
         : null,
     };
+  }
+
+  /** Same as a named user's display name, but never derived from the email. */
+  private donorFacingCollectorName(user: User): string {
+    const name = [user.firstName, user.lastName]
+      .map((part) => (typeof part === 'string' ? part.trim() : ''))
+      .filter(Boolean)
+      .join(' ');
+    return name || 'TruCycle member';
   }
 
   private displayName(user: User): string {
