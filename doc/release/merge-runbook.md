@@ -177,4 +177,10 @@ GitHub did not start the `pull_request` CI run for `6ce3e61`, a docs-only commit
 
 **Rollback:** unset `HANDOFF_V2_ENABLED` and leave both tables in place. 037's `down()` fails closed on purpose.
 
-**Stored QR images:** `src/scripts/regenerate-item-qr-images.ts` is optional. It is not part of the deploy and must only be run after F3 is live, with `--frontend-live`. Keep the rollback CSV it writes.
+- Exchange items **created (or given or relieved of a drop-off shop) while the flag was on** keep their stored `/handoff` QR after the flag is turned off. The image is not regenerated.
+  - The impact is small: exchange completion is manual (`POST /items/:id/collect`), not by scanning that QR.
+  - Items with a drop-off shop always keep the item-id QR that shop intake scans.
+  - To restore item-id images, regenerate them with the flag off, or call `generateAndUploadItemQrPng(itemId)` without an item scope.
+- **037 was edited in place before release.** Production is at 036, so it has never run any version of 037. Any staging or rehearsal database that applied an earlier 037 must be reset (restored to 036) and re-migrated before the flag is turned on there.
+
+**Stored QR images:** `src/scripts/regenerate-item-qr-images.ts` is optional. It is not part of the deploy and must only be run after F3 is live, with `--frontend-live`. Keep the rollback CSV it writes. To roll an item back, regenerate it with the flag off, or call `generateAndUploadItemQrPng(itemId)` without an item scope, then restore `qr_code_url` to the CSV's `old_url`.

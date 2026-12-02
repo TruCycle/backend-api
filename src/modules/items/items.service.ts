@@ -8,7 +8,7 @@ import { safeFailure } from '../../common/utils/safe-log';
 import { Claim, ClaimStatus } from '../claims/claim.entity';
 import { isHandoffV2Enabled } from '../handoff/handoff-config';
 import { NotificationsService } from '../notifications/notifications.service';
-import { QrImageService } from '../qr/qr-image.service';
+import { QrImageService, itemQrContent } from '../qr/qr-image.service';
 import { UserReview } from '../reviews/user-review.entity';
 import { Shop } from '../shops/shop.entity';
 import { KycProfile, KycStatus } from '../users/kyc-profile.entity';
@@ -1039,6 +1039,7 @@ export class ItemsService {
     if (dto.deliveryPreferences !== undefined) {
       item.deliveryPreferences = dto.deliveryPreferences ? dto.deliveryPreferences : null;
     }
+    const previousQrContent = itemQrContent(item.id, { pickupOption: item.pickupOption, dropoffLocationId: item.dropoffLocationId });
     if (dto.dropoffLocationId !== undefined) {
       item.dropoffLocationId = dto.dropoffLocationId ?? null;
     }
@@ -1103,6 +1104,22 @@ export class ItemsService {
     }
 
     const saved = await this.items.save(item);
+
+    // Handoff v2: an exchange item's stored QR is the /handoff page until it gets a
+    // drop-off shop, which needs the item-id QR for shop intake (and back again).
+    // Only regenerates when the payload would change, so never while the flag is off.
+    const qrScope = { pickupOption: saved.pickupOption, dropoffLocationId: saved.dropoffLocationId ?? null };
+    if (itemQrContent(saved.id, qrScope) !== previousQrContent) {
+      try {
+        const uploadedUrl = await this.qrImage.generateAndUploadItemQrPng(saved.id, qrScope);
+        if (uploadedUrl) {
+          saved.qrCodeUrl = uploadedUrl;
+          await this.items.update(saved.id, { qrCodeUrl: uploadedUrl });
+        }
+      } catch (err) {
+        this.logger.warn(safeFailure('item_update_qr_regenerate', err));
+      }
+    }
 
     if (recalcCo2) {
       try {

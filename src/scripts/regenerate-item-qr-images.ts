@@ -13,8 +13,10 @@
  *
  * Rollback CSV: before each overwrite a row `item_id,old_url,,pending` is appended to the
  * backup file (default ./qr-regeneration-<UTC timestamp>.csv, never overwritten), and after it
- * `item_id,old_url,new_url,done`. To roll back an item, regenerate its item-id QR
- * (QrImageService.generateAndUploadItemQrPng) and restore item.qr_code_url to old_url.
+ * `item_id,old_url,new_url,done`. To roll back an item, regenerate its item-id QR with
+ * QrImageService.generateAndUploadItemQrPng(itemId) and NO item scope, or with
+ * HANDOFF_V2_ENABLED off (with the flag on and an exchange scope it would produce the
+ * /handoff QR again), then restore item.qr_code_url to old_url.
  * If the backup row cannot be written, that item is not overwritten.
  *
  * Scope: exchange items with no drop-off shop. Items with a drop-off shop are
