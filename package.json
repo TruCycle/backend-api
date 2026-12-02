@@ -16,6 +16,7 @@
     "format": "prettier --write \"{src,test}/**/*.ts\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "migration:run": "ts-node -r tsconfig-paths/register ./src/scripts/run-migrations.ts",
+    "credentials:reset": "ts-node -r tsconfig-paths/register ./src/scripts/reset-credentials.ts",
     "test": "jest --passWithNoTests",
     "test:unit": "node scripts/check-unit-tests.cjs",
     "test:watch": "jest --watch",
