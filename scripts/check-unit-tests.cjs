@@ -44,6 +44,11 @@ const reviewedTests = [
   'src/modules/items/co2-estimation.service.spec.ts',
   'src/modules/rewards/rewards.service.spec.ts',
   'src/modules/messages/messages-identity-privacy.spec.ts',
+  'src/modules/handoff/handoff-crypto.spec.ts',
+  'src/modules/handoff/handoff.service.spec.ts',
+  'src/modules/handoff/handoff.controller.spec.ts',
+  'src/modules/items/items-donor-claim-selection.spec.ts',
+  'src/scripts/regenerate-item-qr-images.spec.ts',
   'test/jwt-auth.guard.spec.ts',
 ];
 

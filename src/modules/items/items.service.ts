@@ -6,6 +6,7 @@ import { resolveOutwardPostcode } from '../../common/utils/postcode';
 import { publicLocationPoint, validLocationPoint } from '../../common/utils/public-location';
 import { safeFailure } from '../../common/utils/safe-log';
 import { Claim, ClaimStatus } from '../claims/claim.entity';
+import { isHandoffV2Enabled } from '../handoff/handoff-config';
 import { NotificationsService } from '../notifications/notifications.service';
 import { QrImageService } from '../qr/qr-image.service';
 import { UserReview } from '../reviews/user-review.entity';
@@ -14,6 +15,7 @@ import { KycProfile, KycStatus } from '../users/kyc-profile.entity';
 import { User, UserStatus } from '../users/user.entity';
 
 import { Co2EstimationService } from './co2-estimation.service';
+import { selectDonorViewClaims } from './donor-claim-selection';
 import { CreateItemDto, CreateItemImageDto } from './dto/create-item.dto';
 import { SearchItemsDto } from './dto/search-items.dto';
 import { UpdateItemDto } from './dto/update-item.dto';
@@ -406,7 +408,7 @@ export class ItemsService {
       itemIds.length > 0
         ? await this.claims.find({ where: { item: { id: In(itemIds) } } })
         : [];
-    const claimMap = new Map<string, Claim>(claimRows.map((claim) => [claim.item.id, claim]));
+    const claimMap = selectDonorViewClaims(claimRows, isHandoffV2Enabled());
 
     const dropoffMap = await this.loadDropoffLocations(rows.map((item) => item.dropoffLocationId));
 

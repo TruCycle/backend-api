@@ -4,6 +4,7 @@ import QRCode from 'qrcode';
 import { Injectable, InternalServerErrorException, Logger } from '@nestjs/common';
 
 import { safeFailure } from '../../common/utils/safe-log';
+import { handoffLandingUrl } from '../handoff/handoff-config';
 
 function trimTrailingSlash(input: string): string {
   return input.replace(/\/$/, '');
@@ -45,6 +46,20 @@ export class QrImageService {
     return url;
   }
 
+  /**
+   * Handoff v2 maintenance only (src/scripts/regenerate-item-qr-images.ts):
+   * overwrites an item's stored QR image with one that encodes the public
+   * /handoff landing page instead of the bare item id. The live handoff QR is
+   * short-lived and never stored.
+   */
+  async regenerateItemQrAsHandoffLanding(itemId: string): Promise<string> {
+    if (!itemId || typeof itemId !== 'string') {
+      throw new InternalServerErrorException('Invalid item id for QR generation');
+    }
+    const png = await this.generatePng(handoffLandingUrl());
+    return this.uploadToCloudinary(png, `item-${itemId}`, true);
+  }
+
   private buildItemQrContent(itemId: string): string {
     // Encode a URL that can be handled by the backend (authenticated staff paths)
     const baseSource = process.env.BACKEND_BASE_URL || process.env.APP_BASE_URL || '';
@@ -71,13 +86,14 @@ export class QrImageService {
     }
   }
 
-  private async uploadToCloudinary(png: Buffer, basename: string): Promise<string> {
+  private async uploadToCloudinary(png: Buffer, basename: string, invalidate = false): Promise<string> {
     const publicId = this.folder ? `${this.folder}/${basename}` : basename;
     const options: UploadApiOptions = {
       public_id: publicId,
       overwrite: true,
       resource_type: 'image',
       format: 'png',
+      ...(invalidate ? { invalidate: true } : {}),
     };
 
     const res: UploadApiResponse = await new Promise((resolve, reject) => {
