@@ -46,6 +46,7 @@ const reviewedTests = [
   'src/modules/items/co2-estimation.service.spec.ts',
   'src/modules/rewards/rewards.service.spec.ts',
   'src/modules/messages/messages-identity-privacy.spec.ts',
+  'src/modules/items/items-donor-all-claims.spec.ts',
   'test/jwt-auth.guard.spec.ts',
 ];
 
