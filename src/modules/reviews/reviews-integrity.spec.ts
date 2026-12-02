@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
@@ -13,7 +13,7 @@ type ClaimRow = { donorId: string; collectorId: string; status: ClaimStatus };
 
 const HANDOFF_MESSAGE = "You can review someone after you've completed a handoff with them";
 
-function setup(claimRows: ClaimRow[], existingReviews = 0) {
+function setup(claimRows: ClaimRow[], existingReviews = 0, saveError?: unknown) {
   const people: Record<string, User> = {
     reviewer: Object.assign(new User(), { id: 'reviewer', email: 'secret.local@example.test', firstName: null, lastName: null }),
     target: Object.assign(new User(), { id: 'target', email: 'target@example.test', firstName: 'Tia', lastName: 'Target' }),
@@ -47,7 +47,10 @@ function setup(claimRows: ClaimRow[], existingReviews = 0) {
     count: jest.fn(async () => existingReviews),
     findOne: jest.fn(async () => (existingReviews > 0 ? { id: 'existing' } : null)),
     create: jest.fn((value: Partial<UserReview>) => value),
-    save: jest.fn(async (value: Partial<UserReview>) => ({ ...value, id: 'new-review', createdAt: new Date('2026-01-01T00:00:00Z') })),
+    save: jest.fn(async (value: Partial<UserReview>) => {
+      if (saveError) throw saveError;
+      return { ...value, id: 'new-review', createdAt: new Date('2026-01-01T00:00:00Z') };
+    }),
   };
   return { users, claims, reviews, queries };
 }
@@ -108,7 +111,7 @@ describe('Review integrity (SEC-TC-REL-14)', () => {
     expect(mocks.reviews.save).not.toHaveBeenCalled();
   });
 
-  it('returns 403 (not a unique-constraint 500) with two completed claims and one review', async () => {
+  it('allows one review per pair even with two completed handoffs', async () => {
     const mocks = setup([
       { donorId: 'reviewer', collectorId: 'target', status: ClaimStatus.COMPLETE },
       { donorId: 'target', collectorId: 'reviewer', status: ClaimStatus.COMPLETE },
@@ -116,6 +119,39 @@ describe('Review integrity (SEC-TC-REL-14)', () => {
     const service = await serviceFor(mocks);
     await expect(service.create('reviewer', dto)).rejects.toBeInstanceOf(ForbiddenException);
     expect(mocks.reviews.save).not.toHaveBeenCalled();
+  });
+});
+
+describe('Review race and probing hardening', () => {
+  it('maps a concurrent unique-constraint violation (23505) to 403, not 500', async () => {
+    const mocks = setup([{ donorId: 'reviewer', collectorId: 'target', status: ClaimStatus.COMPLETE }], 0,
+      Object.assign(new Error('duplicate key value violates unique constraint "uq_reviewer_target"'), { code: '23505' }));
+    const service = await serviceFor(mocks);
+    const attempt = service.create('reviewer', dto);
+    await expect(attempt).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.create('reviewer', dto)).rejects.toThrow('You have already reviewed this user');
+  });
+
+  it('rethrows other save errors unchanged', async () => {
+    const failure = Object.assign(new Error('connection lost'), { code: '08006' });
+    const mocks = setup([{ donorId: 'reviewer', collectorId: 'target', status: ClaimStatus.COMPLETE }], 0, failure);
+    const service = await serviceFor(mocks);
+    await expect(service.create('reviewer', dto)).rejects.toBe(failure);
+  });
+
+  it('returns the same 403 for an unknown target as for a real one (no existence probe)', async () => {
+    const mocks = setup([]);
+    const service = await serviceFor(mocks);
+    const unknown = { ...dto, targetUserId: 'no-such-user' };
+    const attempt = service.create('reviewer', unknown);
+    await expect(attempt).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.create('reviewer', unknown)).rejects.toThrow(HANDOFF_MESSAGE);
+  });
+
+  it('still rejects self-review with 400', async () => {
+    const mocks = setup([]);
+    const service = await serviceFor(mocks);
+    await expect(service.create('reviewer', { ...dto, targetUserId: 'reviewer' })).rejects.toBeInstanceOf(BadRequestException);
   });
 });
 

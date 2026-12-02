@@ -9,6 +9,7 @@ import { CreateReviewDto } from './dto/create-review.dto';
 import { UserReview } from './user-review.entity';
 
 export const REVIEW_REQUIRES_HANDOFF_MESSAGE = "You can review someone after you've completed a handoff with them";
+const REVIEW_ALREADY_EXISTS_MESSAGE = 'You have already reviewed this user';
 const PUBLIC_REVIEWER_FALLBACK_NAME = 'TruCycle member';
 
 @Injectable()
@@ -23,25 +24,24 @@ export class ReviewsService {
     if (reviewerId === dto.targetUserId) {
       throw new BadRequestException('You cannot review yourself');
     }
-    const reviewer = await this.users.findOne({ where: { id: reviewerId } });
-    if (!reviewer) throw new NotFoundException('Reviewer not found');
-    const target = await this.users.findOne({ where: { id: dto.targetUserId } });
-    if (!target) throw new NotFoundException('Target user not found');
-
-    // A review needs a completed handoff between the two accounts, in either direction.
+    // Check the handoff first, so an unknown target gets the same 403 as a real one.
     const completedHandoffs = await this.countCompletedHandoffs(reviewerId, dto.targetUserId);
     if (completedHandoffs === 0) {
       throw new ForbiddenException(REVIEW_REQUIRES_HANDOFF_MESSAGE);
     }
 
-    // At most one review per completed handoff. The uq_reviewer_target constraint
-    // also limits each pair to one review, so the effective cap is the smaller of the two.
+    // One review per pair (uq_reviewer_target), which also stays within completed handoffs.
     const existingReviews = await this.reviews.count({
       where: { reviewerUser: { id: reviewerId }, targetUser: { id: dto.targetUserId } },
     });
-    if (existingReviews >= Math.min(completedHandoffs, 1)) {
-      throw new ForbiddenException('You have already reviewed this user');
+    if (existingReviews > 0) {
+      throw new ForbiddenException(REVIEW_ALREADY_EXISTS_MESSAGE);
     }
+
+    const reviewer = await this.users.findOne({ where: { id: reviewerId } });
+    if (!reviewer) throw new NotFoundException('Reviewer not found');
+    const target = await this.users.findOne({ where: { id: dto.targetUserId } });
+    if (!target) throw new ForbiddenException(REVIEW_REQUIRES_HANDOFF_MESSAGE);
 
     const entity = this.reviews.create({
       reviewerUser: reviewer,
@@ -49,7 +49,14 @@ export class ReviewsService {
       rating: dto.rating.toFixed(1),
       comment: dto.comment ?? null,
     });
-    const saved = await this.reviews.save(entity);
+    let saved: UserReview;
+    try {
+      saved = await this.reviews.save(entity);
+    } catch (error) {
+      // A concurrent submission can pass the count check; the unique constraint decides.
+      if ((error as { code?: string })?.code === '23505') throw new ForbiddenException(REVIEW_ALREADY_EXISTS_MESSAGE);
+      throw error;
+    }
     return { id: saved.id, created_at: saved.createdAt.toISOString() };
   }
 
