@@ -3,8 +3,12 @@ name: Backend checks
 on:
   pull_request:
     branches: [main, stage, codex/stabilisation-baseline]
+  # Run on every push as well as on pull requests. On 2 Dec 2026 GitHub delayed
+  # (18 min) and dropped pull_request events for PR #11, so the required `checks`
+  # never appeared on the head commit. A push-triggered run reports `checks` on
+  # the same commit independently of pull_request delivery. Includes main.
   push:
-    branches: ['codex/**']
+    branches: ['**']
   workflow_dispatch:
 
 permissions:
