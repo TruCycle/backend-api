@@ -13,12 +13,14 @@ Do these in one window, in this order:
 1. Take a fresh database backup (see Rollback).
 2. Run the dry run and record the counts.
 3. Run the apply.
-4. Rotate `JWT_SECRET` on Railway and redeploy (see below).
+4. Rotate `JWT_SECRET` on Railway and redeploy, as defence in depth (see below).
 5. Run the dry run again. Expect 0 users with a password and 0 outstanding reset OTPs. Unrevoked sessions are 0, or a small number from Google sign-ins made after step 3.
 
 ## Commands
 
 Run from a checkout of the commit that is live (with `npm ci` done), linked to the production backend service with `railway link`. `railway run` injects the service's `DB_*` variables into the local command. The script connects only to the database those variables name.
+
+The first line of output is `Target database: <name> on <host>:<port>`. Check it before you go on. If `DB_HOST` is not set, the script refuses to run rather than fall back to localhost. To test against a local database, set `DB_HOST=127.0.0.1` and the other `DB_*` values explicitly.
 
 Dry run (read-only, the default):
 
@@ -38,7 +40,7 @@ Flags:
 
 - No flags: dry run. Prints counts and changes nothing.
 - `--apply`: refuses to run unless `--confirm=reset-all-credentials` is also given.
-- `--except-admins` (optional): keeps the password hash of users with the `admin` role. Their sessions and reset OTPs are still cleared. **The default includes everyone, and is the recommended choice**, because admin hashes leaked too. Use this flag only if you would otherwise lock yourself out of admin tools and cannot receive the reset email.
+- There is no admin exemption. Admin hashes leaked too, and admins use "Forgot password" like everyone else.
 - Unknown flags are refused.
 
 ## What apply does
@@ -47,12 +49,18 @@ All of the following happens in **one database transaction**:
 
 - Sets `revoked_at` on every `auth_session` row that has none. The JWT guard checks the session on every request, so access tokens stop working too, not only refresh tokens.
 - Clears `reset_otp_hash` and `reset_otp_expires_at` for every user.
-- Sets `"passwordHash"` to NULL for every user that has one (except admins with `--except-admins`).
+- Sets `"passwordHash"` to NULL for every user that has one, admins included.
 - Does not change `google_id`, email, profile or status.
 
 Column names come from the TypeORM entities, so the script writes the production columns `"passwordHash"`, `reset_otp_hash`, `reset_otp_expires_at` and `auth_session.revoked_at`.
 
-After the writes, the script counts again inside the same transaction. If any session, OTP or password remains (for example, a login committed during the run), it rolls back, exits with code 1, and changes nothing. Run it again. Any database error also rolls back and exits with code 1.
+After the writes, the script counts again inside the same transaction. If any session, OTP or password remains (for example, a login committed during the run), it rolls back, exits with code 1, and changes nothing. Run it again.
+
+On any failure the script exits with code 1. It prints the error class and the Postgres or Node code (for example `ECONNREFUSED` or `28P01`), never the driver's message, then one of these lines:
+
+- `Nothing was changed.` The connection or a dry-run read failed.
+- `The transaction was not committed and was rolled back` The failure happened before COMMIT.
+- `Outcome unknown: the failure happened during or after COMMIT.` Re-run the dry run to see whether the reset was applied before you retry. Retrying is safe either way, because the script only clears what is still there.
 
 ## Expected output
 
@@ -67,25 +75,31 @@ DRY RUN (nothing changed). Current counts:
 To apply: add --apply --confirm=reset-all-credentials
 ```
 
-Apply prints the counts before, then a line like `Changed: <n> session(s) revoked, <n> reset OTP(s) cleared, <n> password hash(es) cleared`, then the counts after. After a successful apply, "Unrevoked sessions", "Users with a password" and "Users with an outstanding reset OTP" are 0. With `--except-admins`, "Users with a password" equals the admin count. The last line reminds you to rotate `JWT_SECRET`.
+Both modes print the `Target database` line first. Apply then prints the counts before, a line like `Changed: <n> session(s) revoked, <n> reset OTP(s) cleared, <n> password hash(es) cleared`, and the counts after. After a successful apply, "Unrevoked sessions", "Users with a password" and "Users with an outstanding reset OTP" are 0. The last line reminds you to rotate `JWT_SECRET`.
 
-## Rotate JWT_SECRET in the same window
+## Rotate JWT_SECRET in the same window (defence in depth)
+
+Revoking the sessions already stops every access and refresh token: the access-token check (`src/common/security/access-token.ts`) asks for an active session on every request. Rotating the secret is a second layer. It covers anything signed with the old secret, including a token issued by a login that raced the run.
 
 ```bash
 openssl rand -hex 64
 ```
 
-Set the output as `JWT_SECRET` on the Railway backend service and redeploy. Every token signed with the old secret is then rejected, including any token issued during the run. Do not paste the value anywhere else.
+Set the output as `JWT_SECRET` on the Railway backend service and redeploy. Do not paste the value anywhere else. Side effects:
+
+- **Email-verification links stop working.** They are signed with `JWT_SECRET`. Pending users must use "resend verification" to get a new link.
+- **The redeploy drops open websocket connections.** Clients reconnect and must authenticate again. Sockets that stay open are re-checked only when they send an event, so the redeploy is what closes them promptly.
 
 ## What users experience
 
 - Everyone is signed out on their next request.
 - Password users can no longer sign in with their old password. Login answers "Invalid credentials". They must use **"Forgot password"**: the reset email and OTP flow works for an account with no password and sets a new one.
+- Pending users (email not yet verified) can reset their password, but still cannot sign in until they verify their email. Their old verification link stops working after the `JWT_SECRET` rotation, so they need "resend verification".
 - Google users sign in with Google as before. A user who had both a password and Google can still use Google straight away.
 
 ## Rollback
 
-**None. The change is irreversible by design.** Restoring the old hashes would restore the exposed credentials. Take a backup before applying anyway (session-mode connection, as in `merge-runbook.md`), in case the run does something unexpected to other columns:
+**None. The change is irreversible by design.** Restoring the old hashes would restore the exposed credentials. Take a backup before applying anyway (session-mode connection, as in `merge-runbook.md`). It protects you if the run does something unexpected to other columns:
 
 ```bash
 pg_dump --format=custom --no-owner --file=trucycle-pre-credential-reset-$(date -u +%Y%m%dT%H%MZ).dump "$SESSION_MODE_DB_URL"
