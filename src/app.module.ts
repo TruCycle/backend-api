@@ -8,7 +8,6 @@ import configuration from './config/configuration';
 import { buildDatabaseOptions } from './database/database-options';
 import { migrationRegistry } from './database/migration-registry';
 import { GeoModule } from './geo/geo.module';
-import { AdminModule } from './modules/admin/admin.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { Claim } from './modules/claims/claim.entity';
 import { ClaimsModule } from './modules/claims/claims.module';
@@ -23,7 +22,7 @@ import { MessagesModule } from './modules/messages/messages.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { QrModule } from './modules/qr/qr.module';
 import { ReviewsModule } from './modules/reviews/reviews.module';
-// Removed modules: Addresses, Media, Orders, Search (Admin now holds only the QA fixture cleanup route)
+// Removed modules: Addresses, Admin, Media, Orders, Search
 import { RewardsModule } from './modules/rewards/rewards.module';
 import { Shop } from './modules/shops/shop.entity';
 import { ShopsModule } from './modules/shops/shops.module';
@@ -71,7 +70,6 @@ const dbModules: any[] = enableDb
     GamificationModule,
     FoundItemsModule,
     HealthModule,
-    AdminModule,
   ]
   : [];
 
