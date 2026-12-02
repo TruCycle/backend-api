@@ -2,6 +2,8 @@
 
 **Owner:** Ade. **Status:** design for review. No code or migration has been made.
 
+**Who does what.** **Ade:** send this note for legal review (every **[LEGAL REVIEW]** point), then brief a developer to build it. Everything else here is a build specification for that developer.
+
 > **Not legal advice.** The copy and the choice of lawful basis are drafts, marked **[LEGAL REVIEW]**.
 
 ## 1. Today

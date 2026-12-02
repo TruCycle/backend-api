@@ -40,6 +40,7 @@ Names read in code but missing from `.env.example`: `LOGIN_URL`, `SUPPORT_EMAIL`
 | `VITE_POSTHOG_PROJECT_TOKEN`, `VITE_POSTHOG_HOST` | config (public by design) | PostHog project tokens are write-only ingestion keys |
 | `VITE_GOOGLE_CLIENT_ID` | config (public) | Must match the backend `GOOGLE_CLIENT_ID` |
 | `VITE_ENABLE_SMART_SPOT`, `VITE_ENABLE_PHOTO_CUTOUT`, `VITE_MESSAGE_ATTACHMENTS_ENABLED` | config | Feature flags |
+| `VITE_VISION_WORKER_URL` | config (public), legacy | Not read by `src/` on `main`: the browser no longer calls the Vision Worker, the API does (`VISION_WORKER_URL`). `scripts/build-staging.mjs` blanks it for staging builds. If it is still set in a production build environment, it only publishes the Worker's URL (the Worker now needs the bearer secret). **Ade:** remove it from the build environments in R1 step 1 while you are there. |
 | **`VITE_CLOUDINARY_API_SECRET`** | **secret in the wrong place. Remove it.** | See §4 |
 | **`VITE_CLOUDINARY_API_KEY`** | Remove it | Not read by code. Remove it with the secret. |
 | `STAGING_*` (Cloudflare staging Worker build variables, see `scripts/build-staging.mjs`) | config | The staging build strips every inherited `VITE_*` and sets an allowlist |
@@ -50,7 +51,7 @@ Names read in code but missing from `.env.example`: `LOGIN_URL`, `SUPPORT_EMAIL`
 |---|---|---|---|---|
 | `VISION_WORKER_SECRET` on Worker `imgrc` (production) and `trucycle-vision-staging` | **secret** | Cloudflare Worker secret (`wrangler secret put`) | As the API row | R4 |
 | Supabase dashboard login (org owner) | **secret** | Password manager, plus MFA | **Everything**: the DB, backups, project deletion | Enforce MFA. Review members quarterly. |
-| Supabase `anon`/publishable key | config, but see note | Supabase dashboard | With the Data API exposed and RLS off, it gives **read and write of any non-RLS table**. See [`rls-options.md`](rls-options.md). | R8 |
+| Supabase `anon`/publishable key | config, but see note | Supabase dashboard | Whatever `anon` is granted, through the Data API, on any table without RLS. A read-only check on production (2 Dec 2026) found **no `SELECT`** for `anon` or `authenticated` on 14 core tables (`user`, `message`, `address` and others), so it reads none of them today. A future grant would change that at once, which is why the Data API goes off first (README step 1). See [`rls-options.md`](rls-options.md). | R8 |
 | Supabase `service_role`/secret key | **secret** | Supabase dashboard only. Not used by either repo. | Bypasses RLS over the Data API: full read and write | R8 |
 | Supabase CA certificate | public | `$HOME\supabase-*-ca.crt` | None | - |
 | Railway account and project tokens | **secret** | Password manager, plus MFA | Read every variable above, deploy arbitrary code | Revoke unused tokens. Enforce MFA. |
@@ -72,21 +73,21 @@ So treat the current Cloudinary secret as **possibly exposed**, and rotate it.
 
 **What replaces it: signed uploads through the backend** (a later code change, outlined here):
 
-1. Add `POST /uploads/signature` to the API. It requires login and is rate-limited per account. It returns `{ timestamp, signature, api_key, cloud_name, folder, public_id_prefix, allowed_formats, max_bytes }`. The signature is computed server-side with `CLOUDINARY_API_SECRET` (Cloudinary's `api_sign_request`), over the exact parameters the client may send.
-2. The frontend uploads the file **directly to Cloudinary** with those fields, so the image never passes through the API. The secret never leaves Railway.
-3. Switch the Cloudinary upload preset to **Signed** mode, or delete the unsigned preset, so that the preset name in the bundle alone can no longer upload.
-4. Remove `VITE_CLOUDINARY_UPLOAD_PRESET` from the frontend.
+1. **Developer:** Add `POST /uploads/signature` to the API. It requires login and is rate-limited per account. It returns `{ timestamp, signature, api_key, cloud_name, folder, public_id_prefix, allowed_formats, max_bytes }`. The signature is computed server-side with `CLOUDINARY_API_SECRET` (Cloudinary's `api_sign_request`), over the exact parameters the client may send.
+2. **Developer:** The frontend uploads the file **directly to Cloudinary** with those fields, so the image never passes through the API. The secret never leaves Railway.
+3. **Developer:** Switch the Cloudinary upload preset to **Signed** mode, or delete the unsigned preset, so that the preset name in the bundle alone can no longer upload.
+4. **Developer:** Remove `VITE_CLOUDINARY_UPLOAD_PRESET` from the frontend.
 
 ### Procedure R1: Cloudinary (Ade)
 
-1. **Find every place the variable is set.** Railway frontend service → Variables. Cloudflare → Workers → `trucycle-web-staging` (and any production frontend Worker or Pages project) → Settings → Variables and **Build variables**. Also any local `.env*` files on developer machines (ask each developer).
-2. **Delete** `VITE_CLOUDINARY_API_SECRET` and `VITE_CLOUDINARY_API_KEY` everywhere found. Redeploy the frontend so the build environment no longer has them.
-3. **Check the deployed bundle.** Save `https://trucycle.co.uk` → each `/assets/*.js`, then search the saved files locally for the first 8 characters of the **current** secret and key. Do this on your own machine; don't paste the value anywhere. Record found or not found.
-4. **Rotate.** Cloudinary console → Settings → **API Keys** → *Generate new API key*. Cloudinary allows several active keys, so there is no downtime.
-5. In Railway (production API) set `CLOUDINARY_API_KEY` and `CLOUDINARY_API_SECRET` to the new pair, and deploy.
-6. Check that creating a listing still produces a QR image (or check the API logs for QR upload errors).
-7. **Deactivate, then delete, the old key** in Cloudinary.
-8. If step 3 found the secret: review Cloudinary → Media Library for unknown uploads or deletions since the build date, and review the usage graphs.
+1. **Ade: Find every place the variable is set.** Railway frontend service → Variables. Cloudflare → Workers → `trucycle-web-staging` (and any production frontend Worker or Pages project) → Settings → Variables and **Build variables**. Also any local `.env*` files on developer machines (ask each developer).
+2. **Ade: Delete** `VITE_CLOUDINARY_API_SECRET` and `VITE_CLOUDINARY_API_KEY` everywhere found. Redeploy the frontend so the build environment no longer has them.
+3. **Ade: Check the deployed bundle.** Save `https://trucycle.co.uk` → each `/assets/*.js`, then search the saved files locally for the first 8 characters of the **current** secret and key. Do this on your own machine; don't paste the value anywhere. Record found or not found.
+4. **Ade: Rotate.** Cloudinary console → Settings → **API Keys** → *Generate new API key*. Cloudinary allows several active keys, so there is no downtime.
+5. **Ade:** In Railway (production API) set `CLOUDINARY_API_KEY` and `CLOUDINARY_API_SECRET` to the new pair, and deploy.
+6. **Ade:** Check that creating a listing still produces a QR image (or check the API logs for QR upload errors).
+7. **Ade: Deactivate, then delete, the old key** in Cloudinary.
+8. **Ade:** If step 3 found the secret: review Cloudinary → Media Library for unknown uploads or deletions since the build date, and review the usage graphs.
 
 ## 5. Rotation order
 
@@ -108,22 +109,22 @@ Rotate in this order. Each step is independent once the one before it is checked
 
 Pick a low-traffic time. Do it from one browser with two tabs, and allow about 10 minutes.
 
-1. Generate the new password in your password manager: 32 or more characters, letters and digits only. That avoids any URL or shell escaping problems, although the API passes it as a separate field.
-2. **Railway tab:** production API service → Variables → edit `DB_PASS` to the new value, but **don't deploy yet**. Railway stages variable changes until you press *Deploy*.
-3. **Supabase tab:** project `zrqysqvfwdfwsougjdkj` → Project Settings → Database → **Reset database password** → paste the new value → confirm.
-4. **Within the same minute**, press **Deploy** on the staged Railway change.
+1. **Ade:** Generate the new password in your password manager: 32 or more characters, letters and digits only. That avoids any URL or shell escaping problems, although the API passes it as a separate field.
+2. **Ade: Railway tab:** production API service → Variables → edit `DB_PASS` to the new value, but **don't deploy yet**. Railway stages variable changes until you press *Deploy*.
+3. **Ade: Supabase tab:** project `zrqysqvfwdfwsougjdkj` → Project Settings → Database → **Reset database password** → paste the new value → confirm.
+4. **Ade: Within the same minute**, press **Deploy** on the staged Railway change.
 5. What happens meanwhile: the running deployment's **existing** pooled connections usually keep working. **New** connections fail until the new deployment is live, so expect a short window of possible 5xx responses. Railway keeps the old deployment serving until the new one is healthy **only if a health check is configured** on the service. Point it at `/health/ready` (`merge-runbook.md` §2). Without one, a deployment that can't connect can still go live.
-6. Check: the new deployment is *Active*, `GET https://api.trucycle.co.uk/health/ready` returns 200, and a login works.
-7. Update every other holder of the password: your password manager entry, and any local scripts (the `migrate-windows.md` prompt takes it at run time, so there's nothing to update there). If the old staging service held it, it should already be gone (S02 step 9).
-8. **If step 6 fails:** reset the Supabase password again to the value Railway now holds (both sides then match), or set Railway back to the old value and reset Supabase to it. Never leave the two out of step.
+6. **Ade:** Check: the new deployment is *Active*, `GET https://api.trucycle.co.uk/health/ready` returns 200, and a login works.
+7. **Ade:** Update every other holder of the password: your password manager entry, and any local scripts (the `migrate-windows.md` prompt takes it at run time, so there's nothing to update there). If the old staging service held it, it should already be gone (S02 step 9).
+8. **Ade: If step 6 fails:** reset the Supabase password again to the value Railway now holds (both sides then match), or set Railway back to the old value and reset Supabase to it. Never leave the two out of step.
 
 ### Procedure R3: `JWT_SECRET` (Ade)
 
-Generate 64 random bytes (`openssl rand -base64 64`). Set the new value in Railway and deploy, either in the release window or at an announced quiet time (see R3 above). Every access and refresh token becomes invalid immediately, and users sign in again. There is no dual-key support, so it can't be rotated without logging everyone out.
+**Ade:** generate 64 random bytes as hex: `openssl rand -hex 64` (128 hex characters; the API needs at least 32 bytes and has no upper limit). Set the new value in Railway and deploy, either in the release window or at an announced quiet time (see R3 above). Every access and refresh token becomes invalid immediately, and users sign in again. There is no dual-key support, so it can't be rotated without logging everyone out.
 
 ### Procedure R4: `VISION_WORKER_SECRET` (Ade)
 
-`openssl rand -hex 32`. Run `wrangler secret put VISION_WORKER_SECRET` on the Worker, then set the same value on the Railway API, then deploy both within minutes. Until both match, Smart Spot returns "temporarily unavailable", and nothing else is affected.
+**Ade:** generate the value with `openssl rand -hex 32`. This one is **not** `-hex 64`: the Worker and the API both require exactly 64 hex characters, which is 32 bytes. (The same applies to `AUTH_RESET_EMAIL_LIMIT_KEY` and `AUTH_EMAIL_OUTBOX_KEY`.) From the `web-frontend` root, run `npm run vision:wrangler -- secret put VISION_WORKER_SECRET --config workers/imgrc/wrangler.toml` (wrangler pinned to 4.161.0 by #28) on the Worker, then set the same value on the Railway API, then deploy both within minutes. Until both match, Smart Spot returns "temporarily unavailable", and nothing else is affected.
 
 ### Procedure R7: outbox key (Ade)
 
@@ -133,7 +134,7 @@ Generate 64 random bytes (`openssl rand -base64 64`). Set the new value in Railw
 SELECT count(*) FROM public.auth_email_outbox WHERE expires_at > now();  -- rows are deleted once sent or expired
 ```
 
-When the count is 0, set the new key and deploy. If any row is left, the affected users press *Resend* for their verification or reset email. `AUTH_RESET_EMAIL_LIMIT_KEY` has no drain step; changing it resets the per-email reset counters.
+**Ade:** when the count is 0, set the new key (`openssl rand -hex 32`, exactly 64 hex characters) and deploy. If any row is left, the affected users press *Resend* for their verification or reset email. `AUTH_RESET_EMAIL_LIMIT_KEY` has no drain step; changing it resets the per-email reset counters.
 
 ## 6. Standing rules
 
