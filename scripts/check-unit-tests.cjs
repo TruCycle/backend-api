@@ -28,6 +28,8 @@ const reviewedTests = [
   'src/modules/health/readiness.spec.ts',
   'src/modules/qr/qr-scan.dto.spec.ts',
   'test/security/users-routes.spec.ts',
+  'src/common/security/http-exposure.spec.ts',
+  'test/security/api-docs-exposure.spec.ts',
   'src/modules/auth/activation-recovery.spec.ts',
   'src/modules/found-items/found-items-identity-privacy.spec.ts',
   'src/modules/found-items/found-items-lifecycle.spec.ts',
