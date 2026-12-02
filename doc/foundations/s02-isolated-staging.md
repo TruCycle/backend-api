@@ -57,7 +57,7 @@ pg_dump --data-only --no-owner --schema=public `
   -t public.migrations -t public.gamification_badge -t public.service_zone `
   -f staging-reference-data.sql
 # Clear EVERY production PG* variable, not just the password, then close this window.
-Remove-Item Env:PGPASSWORD, Env:PGUSER, Env:PGHOST, Env:PGPORT, Env:PGDATABASE, Env:PGSSLROOTCERT -ErrorAction SilentlyContinue
+Remove-Item Env:PGPASSWORD, Env:PGUSER, Env:PGHOST, Env:PGPORT, Env:PGDATABASE, Env:PGSSLMODE, Env:PGSSLROOTCERT -ErrorAction SilentlyContinue
 ```
 
 - **Never** dump data from `user`, `item`, `message` or any other table. Staging must contain only synthetic data.
@@ -72,6 +72,9 @@ $ProdRef    = 'zrqysqvfwdfwsougjdkj'
 $StagingRef = '<staging-project-ref>'   # type the staging ref here
 function Assert-StagingTarget {
   $override = $env:TRUCYCLE_ALLOW_PRODUCTION_TARGET -eq 'yes-I-mean-production'
+  if ($override) {
+    Write-Warning "TRUCYCLE_ALLOW_PRODUCTION_TARGET IS SET: the staging-only checks are OFF. Target: $env:PGUSER @ $env:PGHOST"
+  }
   if ($env:PGSERVICE) { throw 'PGSERVICE is set. Unset it and use explicit PG* variables.' }
   if (-not $env:PGUSER) { throw 'PGUSER is not set. Set the staging PG* variables first.' }
   if ("$env:PGUSER $env:PGHOST" -match $ProdRef -and -not $override) {
@@ -219,7 +222,16 @@ npm run vision:deploy:staging
 | §6 | Same checks against staging |
 | §7 | Same: clear the secrets and close the window |
 
-Release order from now on: **staging first, then production**. A migration goes to production only after it has applied cleanly on staging and the staging smoke test has passed. **Ade:** in the migration window, after §4 has set `PGUSER` from `DB_USER`, paste the guard block from step 2 (it is not defined in a new window) and check `if (Assert-StagingTarget) { 'ok' }` prints `ok` before running §5. Don't rely on `DB_HOST`: the session pooler host is the same for staging and production, so only `DB_USER` (`postgres.<project-ref>`) identifies the project.
+Release order from now on: **staging first, then production**. A migration goes to production only after it has applied cleanly on staging and the staging smoke test has passed. **Ade:** in the migration window, after §4 has set `PGUSER` from `DB_USER`, paste the guard block from step 2 (it is not defined in a new window) and check `if (Assert-StagingTarget) { 'ok' }` prints `ok` before running §5. In §5c, run the apply command **inside** the guard too, not after it:
+
+```powershell
+if (Assert-StagingTarget) {
+  npx ts-node -r tsconfig-paths/register ./src/scripts/run-migrations.ts --apply --expect $expect
+  $LASTEXITCODE
+}
+```
+
+`run-migrations.ts` connects with `DB_HOST`/`DB_USER`, and §4 sets `PGUSER` from `DB_USER`, so the guard checks the same target. Don't change one without the other. Don't rely on `DB_HOST`: the session pooler host is the same for staging and production, so only `DB_USER` (`postgres.<project-ref>`) identifies the project.
 
 ## Step 8. Smoke test (Ade or a named tester)
 
