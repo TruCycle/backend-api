@@ -1,13 +1,16 @@
 /*
  * Rehearsal 2b baseline (doc/release/migration-rehearsal.md): main@5bc53a8 booted with
  * TYPEORM_SYNC=true, i.e. its migrations 001-026 followed by entity synchronize.
- * Usage: MAIN_TREE=<checkout of 5bc53a8> ts-node --transpile-only scripts/qa-fixtures-pg/build-baseline.ts
- * Only ever point PG* at a disposable local container.
+ * Usage (via scripts/qa-fixtures-postgres-check.sh): QA_FIXTURE_PG_CHECK=1 MAIN_TREE=<checkout of 5bc53a8>
+ *   ts-node --transpile-only src/testing/qa-fixtures-pg/build-baseline.ts
+ * Refuses to run unless PGHOST is loopback and QA_FIXTURE_PG_CHECK=1.
  */
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { DataSource } from 'typeorm';
+
+import { assertDisposableLocalPostgres } from './disposable-pg-guard';
 
 function filesUnder(directory: string, suffix: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -17,7 +20,8 @@ function filesUnder(directory: string, suffix: string): string[] {
   });
 }
 
-async function main() {
+export async function main(): Promise<void> {
+  assertDisposableLocalPostgres();
   const tree = process.env.MAIN_TREE;
   if (!tree) throw new Error('MAIN_TREE is required');
   const migrationDirectory = join(tree, 'src/database/migrations');
@@ -43,7 +47,9 @@ async function main() {
   await dataSource.destroy();
 }
 
-main().catch((error) => {
-  console.error(error instanceof Error ? error.message : error);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exit(1);
+  });
+}

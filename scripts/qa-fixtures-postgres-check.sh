@@ -21,7 +21,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-export PGHOST=127.0.0.1 PGPORT="$PORT" PGUSER=postgres PGPASSWORD=qa-fixture-check PGDATABASE=trucycle
+export QA_FIXTURE_PG_CHECK=1 PGHOST=127.0.0.1 PGPORT="$PORT" PGUSER=postgres PGPASSWORD=qa-fixture-check PGDATABASE=trucycle
 
 echo "== starting $IMAGE as $NAME on 127.0.0.1:$PORT"
 docker run -d --rm --name "$NAME" -e POSTGRES_PASSWORD="$PGPASSWORD" -e POSTGRES_DB="$PGDATABASE" \
@@ -37,10 +37,10 @@ docker exec "$NAME" pg_isready -h 127.0.0.1 -U postgres -d "$PGDATABASE" >/dev/n
 echo "== baseline: main@$BASELINE_COMMIT migrations 001-026 + entity sync"
 git -C "$ROOT" worktree add --quiet --detach "$MAIN_TREE" "$BASELINE_COMMIT"
 ln -s "$ROOT/node_modules" "$MAIN_TREE/node_modules"
-MAIN_TREE="$MAIN_TREE" npx ts-node --transpile-only "$ROOT/scripts/qa-fixtures-pg/build-baseline.ts"
+MAIN_TREE="$MAIN_TREE" npx ts-node --transpile-only "$ROOT/src/testing/qa-fixtures-pg/build-baseline.ts"
 
 echo "== this branch: migrations 027-036"
-(cd "$ROOT" && npx ts-node --transpile-only scripts/qa-fixtures-pg/apply-head-migrations.ts)
+(cd "$ROOT" && npx ts-node --transpile-only src/testing/qa-fixtures-pg/apply-head-migrations.ts)
 
 echo "== QA fixture cleanup checks"
-(cd "$ROOT" && QA_FIXTURE_PG_CHECK=1 npx ts-node --transpile-only src/testing/qa-fixtures-postgres-check.ts)
+(cd "$ROOT" && npx ts-node --transpile-only src/testing/qa-fixtures-pg/check.ts)

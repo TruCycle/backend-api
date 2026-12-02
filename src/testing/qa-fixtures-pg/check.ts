@@ -2,7 +2,7 @@
  * Runs QaFixturesService against a real Postgres built like production (rehearsal 2b plus
  * migrations 027-036). Started by scripts/qa-fixtures-postgres-check.sh, which creates and
  * removes a disposable container. Refuses to run unless PGHOST is a loopback address and
- * QA_FIXTURE_PG_CHECK=1, so it cannot be pointed at a shared database by accident.
+ * QA_FIXTURE_PG_CHECK=1 (disposable-pg-guard.ts), so it cannot reach a shared database.
  */
 import { strict as assert } from 'node:assert';
 import { join } from 'node:path';
@@ -10,9 +10,11 @@ import { join } from 'node:path';
 import { ConflictException, HttpException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
-import { buildDatabaseOptions } from '../database/database-options';
-import { QaFixturesService } from '../modules/admin/qa-fixtures.service';
-import { User } from '../modules/users/user.entity';
+import { buildDatabaseOptions } from '../../database/database-options';
+import { QaFixturesService } from '../../modules/admin/qa-fixtures.service';
+import { User } from '../../modules/users/user.entity';
+
+import { assertDisposableLocalPostgres } from './disposable-pg-guard';
 
 const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const ADMIN = ID(1);
@@ -87,10 +89,8 @@ async function seed(ds: DataSource) {
   await ds.query(`INSERT INTO wallet ("ownerId", currency) VALUES ($1, 'PTS')`, [QA_B]);
 }
 
-async function main() {
-  if (process.env.QA_FIXTURE_PG_CHECK !== '1' || !['127.0.0.1', 'localhost', '::1'].includes(String(process.env.PGHOST))) {
-    throw new Error('Refusing to run: only for a disposable local container (see scripts/qa-fixtures-postgres-check.sh)');
-  }
+export async function main(): Promise<void> {
+  assertDisposableLocalPostgres();
   process.env.QA_FIXTURE_CLEANUP_ENABLED = 'true';
   process.env.QA_FIXTURE_EMAILS = 'qa.donor@example.invalid, QA.Collector@example.invalid,qa.late@example.invalid';
   process.env.QA_FIXTURE_CREATED_BEFORE = '2021-01-01';
@@ -100,7 +100,7 @@ async function main() {
       host: String(process.env.PGHOST), port: Number(process.env.PGPORT), user: String(process.env.PGUSER),
       password: String(process.env.PGPASSWORD), name: String(process.env.PGDATABASE), ssl: false, logging: false,
     }),
-    entities: [join(__dirname, '../modules/**/*.entity.ts')],
+    entities: [join(__dirname, '../../modules/**/*.entity.ts')],
   });
   await ds.initialize();
   try {
@@ -170,7 +170,9 @@ async function main() {
   }
 }
 
-main().then(() => console.log('ALL CHECKS PASSED')).catch((error) => {
-  console.error('FAIL', error instanceof Error ? error.message : error);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().then(() => console.log('ALL CHECKS PASSED')).catch((error) => {
+    console.error('FAIL', error instanceof Error ? error.message : error);
+    process.exit(1);
+  });
+}

@@ -1,13 +1,17 @@
 /*
  * Apply this branch's pending migrations (027-036) on top of the 2b baseline.
- * Only ever point PG* at a disposable local container.
+ * Refuses to run unless PGHOST is loopback and QA_FIXTURE_PG_CHECK=1.
  */
 import { DataSource } from 'typeorm';
 
-import { buildDatabaseOptions } from '../../src/database/database-options';
-import { migrationRegistry } from '../../src/database/migration-registry';
+import { buildDatabaseOptions } from '../../database/database-options';
 
-async function main() {
+import { assertDisposableLocalPostgres } from './disposable-pg-guard';
+
+export async function main(): Promise<void> {
+  assertDisposableLocalPostgres();
+  // Loaded only after the guard passes.
+  const { migrationRegistry } = await import('../../database/migration-registry');
   const dataSource = new DataSource({
     ...buildDatabaseOptions({
       host: String(process.env.PGHOST), port: Number(process.env.PGPORT), user: String(process.env.PGUSER),
@@ -21,7 +25,9 @@ async function main() {
   await dataSource.destroy();
 }
 
-main().catch((error) => {
-  console.error(error instanceof Error ? error.message : error);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exit(1);
+  });
+}

@@ -45,6 +45,7 @@ const reviewedTests = [
   'src/modules/rewards/rewards.service.spec.ts',
   'src/modules/messages/messages-identity-privacy.spec.ts',
   'src/modules/admin/qa-fixtures.spec.ts',
+  'src/testing/qa-fixtures-pg/disposable-pg-guard.spec.ts',
   'test/jwt-auth.guard.spec.ts',
 ];
 
