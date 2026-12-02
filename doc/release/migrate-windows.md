@@ -128,7 +128,7 @@ Release 3 alone, with the ledger at 036: `$expect = 'CreateHandoffTokensAndCusto
 
 **Expect:** `Applied migrations:` followed by the 11 names (or the 1 name for release 3 alone), then `$LASTEXITCODE` = `0`.
 
-**Apply 037 before deploying backend#18:** `/health/ready` returns 503 while any registered migration is pending, even with `HANDOFF_V2_ENABLED` off.
+**Apply 037 before deploying backend#18 (recommended).** While `HANDOFF_V2_ENABLED` is off, `/health/ready` does not require 037, so missing it does not fail readiness. With the flag on and 037 pending, readiness returns 503.
 
 - `Pending migrations differ…`, `Another migration release owns the lock…` or any other message means **nothing ran**. Stop and report it.
 - `Migration release failed; inspect restricted operational logs before retrying.` means **do not retry blind**. Run §6 to see what was applied, and report it.

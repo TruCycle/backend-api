@@ -167,7 +167,7 @@ GitHub did not start the `pull_request` CI run for `6ce3e61`, a docs-only commit
 
 ## Release 3: handoff v2 (backend#18)
 
-**Apply 037 before deploying #18.** `/health/ready` returns 503 whenever any registered migration is missing from the ledger. That includes `CreateHandoffTokensAndCustodyEvents1700000000037`, even with `HANDOFF_V2_ENABLED` off. So deploying #18 before 037 is applied fails readiness. The order is:
+**Apply 037 before deploying #18 (recommended).** `/health/ready` requires every registered migration, with one exception: while `HANDOFF_V2_ENABLED` is off (or `HANDOFF_TOKEN_SECRET` is missing), it does not require `CreateHandoffTokensAndCustodyEvents1700000000037`. So a deploy that misses 037 still passes readiness while the flag is off. It returns 503 as soon as the flag is on and 037 is pending. Any other pending migration still fails readiness. The recommended order is:
 
 1. Take a fresh `pg_dump` (§2).
 2. Apply `CreateHandoffTokensAndCustodyEvents1700000000037`. If release 2 (027–036) is not yet applied, apply it first; see the note in §2.
