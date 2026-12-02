@@ -121,12 +121,18 @@ export class QrService {
     }
   }
 
+  private async ownsShop(actorId: string, shopId: string | null | undefined): Promise<boolean> {
+    // A non-UUID id would fail the database cast; treat it as not owned.
+    if (typeof shopId !== 'string' || !UUID.test(shopId)) return false;
+    const shop = await this.shops.findOne({ where: { id: shopId }, relations: { owner: true } });
+    return !!shop && shop.owner?.id === actorId;
+  }
+
   // A partner acts only at a shop they own; admin and facility staff are not
   // limited to one shop. Same 403 whether the shop exists or not.
   private async ensureActsAtShop(payload: any, actorId: string, shopId: string): Promise<void> {
     if (userHasAnyRole(payload, [RoleCode.ADMIN, RoleCode.FACILITY])) return;
-    const shop = await this.shops.findOne({ where: { id: shopId }, relations: { owner: true } });
-    if (!shop || shop.owner?.id !== actorId) {
+    if (!(await this.ownsShop(actorId, shopId))) {
       throw new ForbiddenException('You can only scan items at your own shop');
     }
   }
@@ -159,11 +165,14 @@ export class QrService {
         relations: { collector: true },
       });
 
-      // Staff roles keep their console access; anyone else must be a party
-      // to the item. Same 404 as a missing item, so ids cannot be probed.
-      const isStaff = userHasAnyRole(authPayload, [RoleCode.ADMIN, RoleCode.FACILITY, RoleCode.PARTNER]);
+      // Admin and facility staff, the donor, the claim's collector, and the
+      // partner who owns the item's drop-off shop; anyone else must not learn
+      // about the item. Same 404 as a missing item, so ids cannot be probed.
+      const isStaff = userHasAnyRole(authPayload, [RoleCode.ADMIN, RoleCode.FACILITY]);
       const isParty = item.donor?.id === actor.user.id || claim?.collector?.id === actor.user.id;
-      if (!isStaff && !isParty) {
+      const isShopPartner = !isStaff && !isParty && userHasRole(authPayload, RoleCode.PARTNER)
+        && await this.ownsShop(actor.user.id, typeof item.dropoffLocationId === 'string' ? sanitizeShopId(item.dropoffLocationId) : null);
+      if (!isStaff && !isParty && !isShopPartner) {
         throw new NotFoundException('Item not found');
       }
 

@@ -54,6 +54,11 @@ describe('partner QR actions are limited to the partner\'s own shop', () => {
     await expect(service.registerDropoff(as(ids.owner, ['partner']), ITEM, 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee')).rejects.toMatchObject({ status: 403 });
   });
 
+  it('refuses a non-UUID shop id with 403, not a database error', async () => {
+    const { service } = build();
+    await expect(service.registerDropoff(as(ids.owner, ['partner']), ITEM, 'not-a-uuid')).rejects.toMatchObject({ status: 403 });
+  });
+
   it('applies the same rule to recycle in and recycle out', async () => {
     const { service } = build();
     await expect(service.registerRecycleIn(as(ids.otherPartner, ['partner']), ITEM, SHOP)).rejects.toMatchObject({ status: 403 });
@@ -72,6 +77,11 @@ describe('GET /qr/item/:id/view is limited to parties and staff', () => {
       const { service } = build();
       await expect(service.viewItem(caller, ITEM)).resolves.toMatchObject({ id: ITEM });
     }
+  });
+
+  it('answers 404 to a partner whose shop is not the item\'s drop-off shop', async () => {
+    const { service } = build();
+    await expect(service.viewItem(as(ids.otherPartner, ['partner']), ITEM)).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('answers 404 to an unrelated signed-in user, the same as a missing item', async () => {
