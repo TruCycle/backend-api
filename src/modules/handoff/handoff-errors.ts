@@ -13,6 +13,7 @@ export type HandoffErrorCode =
   | 'EXPIRED_OR_USED'
   | 'NOT_FOUND'
   | 'CLAIM_NOT_APPROVED'
+  | 'CLAIM_CONFLICT'
   | 'SHOP_UNAVAILABLE'
   | 'TOO_MANY_ATTEMPTS'
   | 'INVALID_REQUEST';

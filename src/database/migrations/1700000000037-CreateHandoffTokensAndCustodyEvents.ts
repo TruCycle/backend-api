@@ -40,7 +40,7 @@ export class CreateHandoffTokensAndCustodyEvents1700000000037 implements Migrati
     await queryRunner.query('CREATE INDEX handoff_token_item_created ON public.handoff_token (item_id, created_at DESC)');
 
     await queryRunner.query(`CREATE TABLE public.item_custody_event (
-      id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+      id uuid PRIMARY KEY,
       item_id uuid NOT NULL REFERENCES public.item(id) ON DELETE CASCADE,
       donor_id uuid NULL REFERENCES public."user"(id) ON DELETE SET NULL,
       collector_id uuid NULL REFERENCES public."user"(id) ON DELETE SET NULL,

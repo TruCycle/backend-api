@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { EntityManager } from 'typeorm';
 
 export type CustodyMethod = 'qr' | 'code' | 'manual';
@@ -18,7 +20,7 @@ export interface CustodyEventInput {
  */
 export async function recordCustodyEvent(manager: EntityManager, event: CustodyEventInput): Promise<void> {
   await manager.query(
-    'INSERT INTO public.item_custody_event (item_id, donor_id, collector_id, confirmed_by, method, shop_id) VALUES ($1, $2, $3, $4, $5, $6)',
-    [event.itemId, event.donorId, event.collectorId, event.confirmedBy, event.method, event.shopId],
+    'INSERT INTO public.item_custody_event (id, item_id, donor_id, collector_id, confirmed_by, method, shop_id) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+    [randomUUID(), event.itemId, event.donorId, event.collectorId, event.confirmedBy, event.method, event.shopId],
   );
 }

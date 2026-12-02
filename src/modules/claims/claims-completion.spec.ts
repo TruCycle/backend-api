@@ -61,7 +61,7 @@ function approvedExchange() {
         return scanEvents;
       }
       if (sql.startsWith('INSERT INTO public.item_custody_event')) {
-        custodyEvents.push(parameters);
+        custodyEvents.push(parameters.slice(1));
         return [];
       }
       throw new Error('Unexpected completion query');

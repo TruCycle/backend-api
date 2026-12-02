@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { HttpException, Injectable, Logger, OnModuleInit, UnauthorizedException } from '@nestjs/common';
+import { ConflictException, HttpException, Injectable, Logger, OnModuleInit, UnauthorizedException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 
@@ -186,6 +186,13 @@ export class HandoffService implements OnModuleInit {
         itemId: row.item_id,
         collectorId: row.collector_id,
         shopId: row.shop_id,
+      }).catch((error: unknown) => {
+        // Claim state conflicts (already complete, cancelled, re-assigned) get a stable code.
+        if (error instanceof ConflictException) {
+          const message = error.message || 'The claim for this handoff cannot be completed';
+          throw handoffError(409, 'CLAIM_CONFLICT', message);
+        }
+        throw error;
       });
 
       await manager.query('UPDATE public.handoff_token SET used_at = $2, used_by = $3 WHERE id = $1', [row.id, completion.completedAt, actorId]);

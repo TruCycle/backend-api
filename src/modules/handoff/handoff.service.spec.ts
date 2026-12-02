@@ -79,7 +79,8 @@ function world(options: { dropoff?: boolean } = {}) {
         return [];
       }
       if (sql.startsWith('INSERT INTO public.item_custody_event')) {
-        custody.push(params);
+        expect(params[0]).toMatch(/^[0-9a-f-]{36}$/);
+        custody.push(params.slice(1));
         return [];
       }
       throw new Error(`Unexpected handoff query: ${sql}`);
@@ -272,7 +273,7 @@ describe('Handoff v2 service', () => {
       const { token } = await service.issue(as('donor'), ITEM_ID);
       claim.status = ClaimStatus.COMPLETE;
 
-      await expect(service.complete(as('collector'), { token })).rejects.toBeInstanceOf(ConflictException);
+      await expectHandoffError(service.complete(as('collector'), { token }), 409, 'CLAIM_CONFLICT');
       expect(getTokens()[0].used_at).toBeNull();
       expect(custody).toHaveLength(0);
     });
