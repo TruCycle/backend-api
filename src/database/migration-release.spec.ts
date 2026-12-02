@@ -260,7 +260,10 @@ describe('Handoff v2 schema boundary (source only)', () => {
     expect(source).toContain('token_hash text NOT NULL UNIQUE');
     expect(source).toContain('code_hash text NOT NULL');
     expect(source).toMatch(/CREATE UNIQUE INDEX handoff_token_one_live_per_item[^;]*WHERE used_at IS NULL AND invalidated_at IS NULL/);
-    expect(source).toContain("CHECK (method IN ('qr', 'code', 'manual'))");
+    expect(source).toContain("CHECK (method IN ('qr', 'code', 'manual', 'scan'))");
+    for (const column of ['claim_id', 'donor_id', 'collector_id', 'shop_id']) {
+      expect(source).toContain(`CREATE INDEX handoff_token_${column} ON public.handoff_token (${column})`);
+    }
     expect(source).toContain('ALTER TABLE public.handoff_token ENABLE ROW LEVEL SECURITY');
     expect(source).toContain('ALTER TABLE public.item_custody_event ENABLE ROW LEVEL SECURITY');
     expect(source).toContain('REVOKE ALL ON TABLE public.handoff_token FROM PUBLIC');

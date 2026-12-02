@@ -79,7 +79,15 @@ pg_restore --list trucycle-pre-release-*.dump | head
 Run against production with a lock timeout, from the backend release-candidate checkout:
 
 ```bash
-PGOPTIONS='-c lock_timeout=5s' npm run migration:run -- --apply --expect AddGoogleAuthToUser1700000000027,FoundItemLifecycle1700000000028,CreateAuthSessions1700000000029,CreateAuthRateCounters1700000000030,CreateAuthResetEmailCounters1700000000031,CreateMessageReadReceipts1700000000032,CreatePrivateMessageAttachments1700000000033,AllowRefreshRateCounter1700000000034,CreateAuthEmailOutbox1700000000035,BackfillMessageReadReceipts1700000000036
+PGOPTIONS='-c lock_timeout=5s' npm run migration:run -- --apply --expect AddGoogleAuthToUser1700000000027,FoundItemLifecycle1700000000028,CreateAuthSessions1700000000029,CreateAuthRateCounters1700000000030,CreateAuthResetEmailCounters1700000000031,CreateMessageReadReceipts1700000000032,CreatePrivateMessageAttachments1700000000033,AllowRefreshRateCounter1700000000034,CreateAuthEmailOutbox1700000000035,BackfillMessageReadReceipts1700000000036,CreateHandoffTokensAndCustodyEvents1700000000037
+```
+
+**Release 2 must be applied first.** `--expect` fails closed: it must match the pending list exactly, or nothing runs. If release 2's migrations (027–036) are not yet applied, apply them first in their own window, using release 2's list without `CreateHandoffTokensAndCustodyEvents1700000000037`. Then apply release 3 with `--expect CreateHandoffTokensAndCustodyEvents1700000000037` alone. Applying the full 027–037 list in one run is only for a ledger at 026 that is taking both releases together.
+
+Release 3 alone, with the ledger at 036:
+
+```bash
+PGOPTIONS='-c lock_timeout=5s' npm run migration:run -- --apply --expect CreateHandoffTokensAndCustodyEvents1700000000037
 ```
 
 This list assumes the ledger ends at **026**. If it ends at 027, drop the first name. That case was not rehearsed, so rehearse it locally first.
@@ -89,7 +97,7 @@ Run the CLI **as the backend's runtime database role**, or as a role whose table
 Then check:
 
 ```sql
-SELECT name FROM public.migrations ORDER BY "timestamp" DESC LIMIT 1;  -- BackfillMessageReadReceipts1700000000036
+SELECT name FROM public.migrations ORDER BY "timestamp" DESC LIMIT 1;  -- CreateHandoffTokensAndCustodyEvents1700000000037
 ```
 
 The current production code keeps serving on the migrated schema, with sync off. This was rehearsed.
@@ -154,3 +162,19 @@ Before merging, confirm with the owner:
 ## Release-window note (2 Dec 2026)
 
 GitHub did not start the `pull_request` CI run for `6ce3e61`, a docs-only commit; the pull-request event appears to have been lost. `checks` was dispatched manually on the PR branch and passed (run 46943522166), but the PR merge state stayed `blocked`. This docs-only commit sends a fresh pull-request event. The code is unchanged from the gate-tested `991bf81`.
+
+---
+
+## Release 3: handoff v2 (backend#18)
+
+**Apply 037 before deploying #18.** `/health/ready` returns 503 whenever any registered migration is missing from the ledger. That includes `CreateHandoffTokensAndCustodyEvents1700000000037`, even with `HANDOFF_V2_ENABLED` off. So deploying #18 before 037 is applied fails readiness. The order is:
+
+1. Take a fresh `pg_dump` (§2).
+2. Apply `CreateHandoffTokensAndCustodyEvents1700000000037`. If release 2 (027–036) is not yet applied, apply it first; see the note in §2.
+3. Check the ledger top is `CreateHandoffTokensAndCustodyEvents1700000000037`, and that `handoff_token` and `item_custody_event` exist with `rowsecurity = t`.
+4. Deploy #18 with `HANDOFF_V2_ENABLED` unset. There is no behaviour change, and `/health/ready` should return 200.
+5. Later, once frontend F3 is live: set `HANDOFF_TOKEN_SECRET` (at least 32 characters) and then `HANDOFF_V2_ENABLED=true`.
+
+**Rollback:** unset `HANDOFF_V2_ENABLED` and leave both tables in place. 037's `down()` fails closed on purpose.
+
+**Stored QR images:** `src/scripts/regenerate-item-qr-images.ts` is optional. It is not part of the deploy and must only be run after F3 is live, with `--frontend-live`. Keep the rollback CSV it writes.

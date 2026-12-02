@@ -49,6 +49,7 @@ const reviewedTests = [
   'src/modules/handoff/handoff.controller.spec.ts',
   'src/modules/items/items-donor-claim-selection.spec.ts',
   'src/scripts/regenerate-item-qr-images.spec.ts',
+  'src/modules/qr/qr-image-content.spec.ts',
   'test/jwt-auth.guard.spec.ts',
 ];
 

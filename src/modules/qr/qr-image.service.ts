@@ -4,10 +4,45 @@ import QRCode from 'qrcode';
 import { Injectable, InternalServerErrorException, Logger } from '@nestjs/common';
 
 import { safeFailure } from '../../common/utils/safe-log';
-import { handoffLandingUrl } from '../handoff/handoff-config';
+import { handoffLandingUrl, isHandoffV2Enabled } from '../handoff/handoff-config';
+import { ItemPickupOption } from '../items/item.entity';
 
 function trimTrailingSlash(input: string): string {
   return input.replace(/\/$/, '');
+}
+
+export interface ItemQrScope {
+  pickupOption?: ItemPickupOption | string | null;
+  dropoffLocationId?: string | null;
+}
+
+/**
+ * Payload of an item's stored QR image. Partner shop intake (view, dropoff-in,
+ * claim-out, recycle) scans the item-id URL, so it stays for anything that can
+ * reach a shop. With HANDOFF_V2_ENABLED on, an exchange item with no drop-off
+ * shop is handed over with the short-lived /handoff QR instead, so its stored
+ * image only points at the /handoff landing page and carries no item id.
+ */
+export function itemQrContent(
+  itemId: string,
+  scope?: ItemQrScope,
+  environment: Readonly<Record<string, string | undefined>> = process.env,
+): string {
+  if (
+    isHandoffV2Enabled(environment) &&
+    scope?.pickupOption === ItemPickupOption.EXCHANGE &&
+    !scope.dropoffLocationId
+  ) {
+    return handoffLandingUrl(environment);
+  }
+  // Encode a URL that can be handled by the backend (authenticated staff paths)
+  const baseSource = environment.BACKEND_BASE_URL || environment.APP_BASE_URL || '';
+  const base = baseSource ? trimTrailingSlash(baseSource) : '';
+  if (base) {
+    return `${base}/qr/item/${itemId}/view`;
+  }
+  // Fallback to encoding just the item id
+  return itemId;
 }
 
 @Injectable()
@@ -35,12 +70,12 @@ export class QrImageService {
    * Generate a QR PNG for an item and upload to Cloudinary.
    * Returns the publicly accessible URL to the PNG on success.
    */
-  async generateAndUploadItemQrPng(itemId: string): Promise<string> {
+  async generateAndUploadItemQrPng(itemId: string, scope?: ItemQrScope): Promise<string> {
     if (!itemId || typeof itemId !== 'string') {
       throw new InternalServerErrorException('Invalid item id for QR generation');
     }
 
-    const qrContent = this.buildItemQrContent(itemId);
+    const qrContent = itemQrContent(itemId, scope);
     const png = await this.generatePng(qrContent);
     const url = await this.uploadToCloudinary(png, `item-${itemId}`);
     return url;
@@ -58,17 +93,6 @@ export class QrImageService {
     }
     const png = await this.generatePng(handoffLandingUrl());
     return this.uploadToCloudinary(png, `item-${itemId}`, true);
-  }
-
-  private buildItemQrContent(itemId: string): string {
-    // Encode a URL that can be handled by the backend (authenticated staff paths)
-    const baseSource = process.env.BACKEND_BASE_URL || process.env.APP_BASE_URL || '';
-    const base = baseSource ? trimTrailingSlash(baseSource) : '';
-    if (base) {
-      return `${base}/qr/item/${itemId}/view`;
-    }
-    // Fallback to encoding just the item id
-    return itemId;
   }
 
   private async generatePng(content: string): Promise<Buffer> {

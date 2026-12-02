@@ -229,6 +229,46 @@ describe('Custody record on the manual completion path', () => {
   });
 });
 
+describe('Custody record on the shop scan path (completeClaimOut)', () => {
+  const previous = { flag: process.env.HANDOFF_V2_ENABLED, secret: process.env.HANDOFF_TOKEN_SECRET };
+  afterEach(() => {
+    if (previous.flag === undefined) delete process.env.HANDOFF_V2_ENABLED; else process.env.HANDOFF_V2_ENABLED = previous.flag;
+    if (previous.secret === undefined) delete process.env.HANDOFF_TOKEN_SECRET; else process.env.HANDOFF_TOKEN_SECRET = previous.secret;
+  });
+
+  it('writes no custody row while the flag is off', async () => {
+    delete process.env.HANDOFF_V2_ENABLED;
+    const { service, item, custodyEvents } = approvedExchange();
+    item.dropoffLocationId = 'shop';
+
+    await service.completeClaimOut(auth('collector'), item.id, 'shop');
+
+    expect(custodyEvents).toHaveLength(0);
+  });
+
+  it('writes one scan custody row with the bound shop when the flag is on, none on retry', async () => {
+    process.env.HANDOFF_V2_ENABLED = 'true';
+    process.env.HANDOFF_TOKEN_SECRET = 'x'.repeat(48);
+    const { service, item, custodyEvents } = approvedExchange();
+    item.dropoffLocationId = 'shop';
+
+    await service.completeClaimOut(auth('collector'), item.id, 'shop');
+    await service.completeClaimOut(auth('collector'), item.id, 'shop');
+
+    expect(custodyEvents).toEqual([[item.id, 'donor', 'collector', 'collector', 'scan', 'shop']]);
+  });
+
+  it('records no shop for a scan of an item without a drop-off shop', async () => {
+    process.env.HANDOFF_V2_ENABLED = 'true';
+    process.env.HANDOFF_TOKEN_SECRET = 'x'.repeat(48);
+    const { service, item, custodyEvents } = approvedExchange();
+
+    await service.completeClaimOut(auth('collector'), item.id, 'any-shop-text');
+
+    expect(custodyEvents).toEqual([[item.id, 'donor', 'collector', 'collector', 'scan', null]]);
+  });
+});
+
 describe('Handoff completion of a bound claim', () => {
   const binding = { claimId: 'claim', itemId: 'item', collectorId: 'collector', shopId: null };
 

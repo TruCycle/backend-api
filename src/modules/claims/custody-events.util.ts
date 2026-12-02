@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 
 import { EntityManager } from 'typeorm';
 
-export type CustodyMethod = 'qr' | 'code' | 'manual';
+/** qr/code: handoff v2; manual: POST /items/:id/collect; scan: partner POST /qr/item/:id/claim-out. */
+export type CustodyMethod = 'qr' | 'code' | 'manual' | 'scan';
 
 export interface CustodyEventInput {
   itemId: string;

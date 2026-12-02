@@ -283,7 +283,18 @@ export class ClaimsService {
         }
       }
 
-      const { response } = await this.applyCompletion(manager, claim, shopId);
+      const { response, completedClaim: completed } = await this.applyCompletion(manager, claim, shopId);
+      if (completed && isHandoffV2Enabled()) {
+        // Custody record for the partner scan path; shop recorded only when it is the bound drop-off shop.
+        await recordCustodyEvent(manager, {
+          itemId: claim.item.id,
+          donorId: claim.item?.donor?.id ?? null,
+          collectorId: claim.collector?.id ?? null,
+          confirmedBy: actor.id,
+          method: 'scan',
+          shopId: expectedShopId ? claim.item.dropoffLocationId ?? null : null,
+        });
+      }
       return response;
     });
 

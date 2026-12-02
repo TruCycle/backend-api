@@ -724,7 +724,10 @@ export class ItemsService {
     // Attempt to generate and upload a QR PNG to Cloudinary.
     // If it fails, fall back to a computed URL based on ITEM_QR_BASE_URL.
     try {
-      const uploadedUrl = await this.qrImage.generateAndUploadItemQrPng(saved.id);
+      const uploadedUrl = await this.qrImage.generateAndUploadItemQrPng(saved.id, {
+        pickupOption: saved.pickupOption,
+        dropoffLocationId: saved.dropoffLocationId,
+      });
       if (uploadedUrl) {
         saved.qrCodeUrl = uploadedUrl;
         await this.items.update(saved.id, { qrCodeUrl: saved.qrCodeUrl });

@@ -39,6 +39,7 @@ function world(options: { dropoff?: boolean } = {}) {
   const shops = new Map<string, typeof shop>([[SHOP_ID, shop]]);
 
   let tokens: TokenRow[] = [];
+  let insertFailure: Error | null = null;
   const custody: unknown[][] = [];
   const committed: string[] = [];
 
@@ -56,6 +57,7 @@ function world(options: { dropoff?: boolean } = {}) {
         return [];
       }
       if (sql.startsWith('INSERT INTO public.handoff_token')) {
+        if (insertFailure) { const failure = insertFailure; insertFailure = null; throw failure; }
         const [id, item_id, claim_id, donor_id, collector_id, shop_id, token_hash, code_hash, expires_at, created_at] = params;
         tokens.push({ id, item_id, claim_id, donor_id, collector_id, shop_id, token_hash, code_hash, expires_at, created_at,
           failed_attempts: 0, used_at: null, used_by: null, invalidated_at: null });
@@ -121,7 +123,7 @@ function world(options: { dropoff?: boolean } = {}) {
   };
 
   const service = new HandoffService(itemRepo as unknown as Repository<Item>, claims as unknown as ClaimsService);
-  return { service, item, claim, claims, shops, users, custody, completedAt, getTokens: () => tokens };
+  return { service, item, claim, claims, shops, users, custody, completedAt, getTokens: () => tokens, failNextInsert: (error: Error) => { insertFailure = error; } };
 }
 
 const as = (sub: string) => ({ sub, roles: [RoleCode.CUSTOMER] });
@@ -209,6 +211,26 @@ describe('Handoff v2 service', () => {
       await expectHandoffError(service.issue(as('donor'), ITEM_ID), 409, 'SHOP_UNAVAILABLE');
     });
 
+    it('refuses to issue for an inactive drop-off shop', async () => {
+      const { service, shops, getTokens } = world({ dropoff: true });
+      shops.get(SHOP_ID)!.active = false;
+      await expectHandoffError(service.issue(as('donor'), ITEM_ID), 409, 'SHOP_UNAVAILABLE');
+      expect(getTokens()).toHaveLength(0);
+    });
+
+    it('maps a concurrent-issue unique violation to 409 CLAIM_CONFLICT', async () => {
+      const { service, failNextInsert } = world();
+      failNextInsert(Object.assign(new Error('duplicate key value violates unique constraint'), { code: '23505' }));
+      await expectHandoffError(service.issue(as('donor'), ITEM_ID), 409, 'CLAIM_CONFLICT');
+    });
+
+    it('does not hide other insert failures', async () => {
+      const { service, failNextInsert } = world();
+      const failure = Object.assign(new Error('connection lost'), { code: '08006' });
+      failNextInsert(failure);
+      await expect(service.issue(as('donor'), ITEM_ID)).rejects.toBe(failure);
+    });
+
     it('refuses inactive donors', async () => {
       const { service, users } = world();
       users.get('donor')!.status = UserStatus.SUSPENDED;
@@ -278,6 +300,16 @@ describe('Handoff v2 service', () => {
       expect(custody).toHaveLength(0);
     });
 
+    it('refuses completion at a shop that has been deactivated since issue', async () => {
+      const { service, shops, getTokens, claims } = world({ dropoff: true });
+      const { token } = await service.issue(as('donor'), ITEM_ID);
+      shops.get(SHOP_ID)!.active = false;
+
+      await expectHandoffError(service.complete(as('shop-owner'), { token }), 409, 'SHOP_UNAVAILABLE');
+      expect(getTokens()[0].used_at).toBeNull();
+      expect(claims.completeLockedHandoffClaim).not.toHaveBeenCalled();
+    });
+
     it('lets only the owner of the bound shop complete a drop-off handoff', async () => {
       const { service, custody } = world({ dropoff: true });
       const { token } = await service.issue(as('donor'), ITEM_ID);
@@ -317,11 +349,22 @@ describe('Handoff v2 service', () => {
       const { code } = await service.issue(as('donor'), ITEM_ID);
 
       for (let attempt = 0; attempt < 6; attempt += 1) {
-        await expectHandoffError(service.complete(as('stranger'), { item_id: ITEM_ID, code: 'ZZZZZZ' }), 403, 'WRONG_ACCOUNT');
+        await expectHandoffError(service.complete(as('stranger'), { item_id: ITEM_ID, code: 'ZZZZZZ' }), 404, 'NOT_FOUND');
       }
       expect(getTokens()[0].failed_attempts).toBe(0);
       await expect(service.complete(as('collector'), { item_id: ITEM_ID, code })).resolves.toMatchObject({ method: 'code' });
     });
+
+    it.each(['stranger', 'donor', 'shop-owner'])(
+      'gives non-party %s the same 404 whether or not a code was ever issued for the item',
+      async (caller) => {
+        const { service } = world();
+        await expectHandoffError(service.complete(as(caller), { item_id: ITEM_ID, code: 'ABC234' }), 404, 'NOT_FOUND');
+        const { code } = await service.issue(as('donor'), ITEM_ID);
+        await expectHandoffError(service.complete(as(caller), { item_id: ITEM_ID, code }), 404, 'NOT_FOUND');
+        await expectHandoffError(service.complete(as(caller), { item_id: ITEM_ID, code: 'ZZZZZZ' }), 404, 'NOT_FOUND');
+      },
+    );
 
     it('returns NOT_FOUND when the item has no handoff code', async () => {
       const { service } = world();

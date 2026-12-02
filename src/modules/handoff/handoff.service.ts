@@ -77,6 +77,8 @@ type CompletionOutcome =
 
 const notFound = () => handoffError(404, 'NOT_FOUND', 'No active handoff matches this code');
 const wrongAccount = () => handoffError(403, 'WRONG_ACCOUNT', 'This handoff is for a different account');
+const shopUnavailable = () => handoffError(409, 'SHOP_UNAVAILABLE', 'The drop-off shop for this item cannot accept a handoff');
+const UNIQUE_VIOLATION = '23505';
 const expiredOrUsed = () => handoffError(410, 'EXPIRED_OR_USED', 'This handoff code has expired or was already used');
 
 @Injectable()
@@ -118,8 +120,8 @@ export class HandoffService implements OnModuleInit {
       const shopId = typeof item.dropoffLocationId === 'string' && item.dropoffLocationId ? item.dropoffLocationId : null;
       if (shopId) {
         const shop = await manager.getRepository(Shop).findOne({ where: { id: shopId }, relations: { owner: true } });
-        if (!shop || !shop.owner?.id) {
-          throw handoffError(409, 'SHOP_UNAVAILABLE', 'The drop-off shop for this item cannot accept a handoff');
+        if (!shop || !shop.owner?.id || shop.active === false) {
+          throw shopUnavailable();
         }
       }
 
@@ -133,10 +135,18 @@ export class HandoffService implements OnModuleInit {
       const token = generateHandoffToken();
       const code = generateHandoffCode();
       const expiresAt = new Date(now.getTime() + handoffTokenTtlSeconds() * 1000);
-      await manager.query(
-        'INSERT INTO public.handoff_token (id, item_id, claim_id, donor_id, collector_id, shop_id, token_hash, code_hash, expires_at, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)',
-        [id, item.id, claim.id, actorId, claim.collector.id, shopId, hashHandoffToken(secret, token), hashHandoffCode(secret, id, code), expiresAt, now],
-      );
+      try {
+        await manager.query(
+          'INSERT INTO public.handoff_token (id, item_id, claim_id, donor_id, collector_id, shop_id, token_hash, code_hash, expires_at, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)',
+          [id, item.id, claim.id, actorId, claim.collector.id, shopId, hashHandoffToken(secret, token), hashHandoffCode(secret, id, code), expiresAt, now],
+        );
+      } catch (error) {
+        // handoff_token_one_live_per_item: a concurrent issue for the same item won the race.
+        if ((error as { code?: unknown } | null)?.code === UNIQUE_VIOLATION) {
+          throw handoffError(409, 'CLAIM_CONFLICT', 'Another handoff code was just issued for this item. Try again');
+        }
+        throw error;
+      }
 
       return { token, code, url: `${handoffLandingUrl()}#${token}`, expires_at: expiresAt.toISOString() };
     });
@@ -162,8 +172,11 @@ export class HandoffService implements OnModuleInit {
       const row = await this.firstRow(manager, `SELECT ${TOKEN_COLUMNS} FROM public.handoff_token WHERE id = $1 FOR UPDATE`, [candidate.id]);
       if (!row) throw notFound();
 
-      // Authorise before revealing token state or counting attempts.
-      await this.requireBoundRecipient(manager, row, actorId);
+      // Authorise before revealing token state or counting attempts. On the typed-code
+      // path a non-party gets the same 404 as when no code exists, so item ids cannot
+      // be probed for an active handoff. A QR token is a 256-bit secret, so the
+      // holder of a real token who is the wrong account is told so (403).
+      await this.requireBoundRecipient(manager, row, actorId, credential.kind === 'code' ? notFound : wrongAccount);
 
       if (row.used_at || row.invalidated_at || new Date(row.expires_at).getTime() <= Date.now()) {
         throw expiredOrUsed();
@@ -234,13 +247,19 @@ export class HandoffService implements OnModuleInit {
     return { kind: 'code', itemId, code };
   }
 
-  private async requireBoundRecipient(manager: EntityManager, row: TokenRow, actorId: string): Promise<void> {
+  private async requireBoundRecipient(
+    manager: EntityManager,
+    row: TokenRow,
+    actorId: string,
+    denied: () => HttpException,
+  ): Promise<void> {
     if (row.shop_id) {
       const shop = await manager.getRepository(Shop).findOne({ where: { id: row.shop_id }, relations: { owner: true } });
-      if (!shop?.owner?.id || shop.owner.id !== actorId) throw wrongAccount();
+      if (!shop?.owner?.id || shop.owner.id !== actorId) throw denied();
+      if (shop.active === false) throw shopUnavailable();
       return;
     }
-    if (row.collector_id !== actorId) throw wrongAccount();
+    if (row.collector_id !== actorId) throw denied();
   }
 
   private async requireActiveActor(manager: EntityManager, actorId: string): Promise<void> {

@@ -38,6 +38,10 @@ export class CreateHandoffTokensAndCustodyEvents1700000000037 implements Migrati
       'CREATE UNIQUE INDEX handoff_token_one_live_per_item ON public.handoff_token (item_id) WHERE used_at IS NULL AND invalidated_at IS NULL',
     );
     await queryRunner.query('CREATE INDEX handoff_token_item_created ON public.handoff_token (item_id, created_at DESC)');
+    await queryRunner.query('CREATE INDEX handoff_token_claim_id ON public.handoff_token (claim_id)');
+    await queryRunner.query('CREATE INDEX handoff_token_donor_id ON public.handoff_token (donor_id)');
+    await queryRunner.query('CREATE INDEX handoff_token_collector_id ON public.handoff_token (collector_id)');
+    await queryRunner.query('CREATE INDEX handoff_token_shop_id ON public.handoff_token (shop_id)');
 
     await queryRunner.query(`CREATE TABLE public.item_custody_event (
       id uuid PRIMARY KEY,
@@ -45,7 +49,7 @@ export class CreateHandoffTokensAndCustodyEvents1700000000037 implements Migrati
       donor_id uuid NULL REFERENCES public."user"(id) ON DELETE SET NULL,
       collector_id uuid NULL REFERENCES public."user"(id) ON DELETE SET NULL,
       confirmed_by uuid NULL REFERENCES public."user"(id) ON DELETE SET NULL,
-      method text NOT NULL CHECK (method IN ('qr', 'code', 'manual')),
+      method text NOT NULL CHECK (method IN ('qr', 'code', 'manual', 'scan')),
       shop_id uuid NULL REFERENCES public.shop(id) ON DELETE SET NULL,
       created_at timestamptz NOT NULL DEFAULT now()
     )`);
