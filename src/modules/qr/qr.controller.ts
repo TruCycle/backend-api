@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Headers, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiHeader, ApiOkResponse, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
-import { IsIn, IsNotEmpty, IsObject, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsIn, IsNotEmpty, IsObject, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 
 import { AuthUser } from '../../common/decorators/auth-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -27,6 +27,11 @@ export class ScanDto {
   @IsString()
   @MaxLength(64)
   shopId?: string;
+
+  // Optional: the item the caller is collecting. When sent it must match the QR.
+  @IsOptional()
+  @IsUUID()
+  itemId?: string;
 }
 
 @ApiTags('qr')
@@ -63,8 +68,10 @@ export class QrController {
     },
   })
   @ApiOkResponse({ description: 'Scan accepted acknowledgment', schema: { example: { status: 'success', message: 'OK', data: { accepted: true, duplicate: false, idempotencyKey: 'abc123', direction: 'in' } } } })
-  scan(@Body() dto: ScanDto, @Headers('idempotency-key') idemp?: string) {
+  async scan(@AuthUser() payload: any, @Body() dto: ScanDto, @Headers('idempotency-key') idemp?: string) {
+    const { itemId } = await this.qr.authorizeScan(payload, dto);
     return {
+      item_id: itemId,
       accepted: true,
       duplicate: false,
       idempotencyKey: idemp || null,

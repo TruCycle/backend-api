@@ -13,6 +13,7 @@ import { Claim, ClaimStatus } from '../claims/claim.entity';
 import { Item, ItemPickupOption, ItemStatus } from '../items/item.entity';
 import { RoleCode } from '../users/role.entity';
 import { userHasAnyRole, userHasRole } from '../users/role.utils';
+import { Shop } from '../shops/shop.entity';
 import { User, UserStatus } from '../users/user.entity';
 
 import { sanitizeShopId } from './qr.utils';
@@ -32,7 +33,47 @@ export class QrService {
     @InjectRepository(User) private readonly users: Repository<User>,
     @InjectRepository(Claim) private readonly claims: Repository<Claim>,
     private readonly nearbyAlerts: NearbyItemsAlertService,
+    @InjectRepository(Shop) private readonly shops: Repository<Shop>,
   ) {}
+
+  // A scan is accepted only for a real item with an APPROVED claim, by a party to
+  // that claim (approved collector, donor, the partner who owns the drop-off shop,
+  // or admin/facility staff), at the item's drop-off shop when it has one.
+  // Failing checks return 403 without revealing whether the item exists.
+  // Limit: the scan does not itself complete anything, and completion is a
+  // separate call; binding the scanned code to the completion is the signed
+  // handoff token (HANDOFF_V2, release 3).
+  async authorizeScan(authPayload: any, scan: { qrPayload: string; itemId?: string; shopId?: string }): Promise<{ itemId: string }> {
+    const actorId = typeof authPayload?.sub === 'string' ? authPayload.sub : '';
+    if (!actorId) throw new UnauthorizedException('Authenticated user context not found');
+    const itemId = parseItemQrPayload(scan.qrPayload);
+    if (!itemId) throw new BadRequestException('This is not a TruCycle item QR code');
+    const denied = () => new ForbiddenException('This scan is not allowed for your account');
+    if (scan.itemId !== undefined && scan.itemId.toLowerCase() !== itemId) throw denied();
+
+    const item = await this.items.findOne({ where: { id: itemId }, relations: { donor: true } });
+    if (!item) throw denied();
+    const claim = await this.claims.findOne({
+      where: { item: { id: itemId }, status: ClaimStatus.APPROVED },
+      relations: { collector: true },
+      order: { createdAt: 'DESC' },
+    });
+    if (!claim) throw denied();
+
+    const dropoff = typeof item.dropoffLocationId === 'string' ? sanitizeShopId(item.dropoffLocationId) : '';
+    if (dropoff && (!scan.shopId || sanitizeShopId(scan.shopId).toLowerCase() !== dropoff.toLowerCase())) throw denied();
+
+    const isStaff = userHasAnyRole(authPayload, [RoleCode.ADMIN, RoleCode.FACILITY]);
+    const isDonor = item.donor?.id === actorId;
+    const isApprovedCollector = claim.collector?.id === actorId && (!item.approvedCollectorId || item.approvedCollectorId === actorId);
+    let isOwningPartner = false;
+    if (!isStaff && !isDonor && !isApprovedCollector && dropoff && userHasRole(authPayload, RoleCode.PARTNER)) {
+      const shop = await this.shops.findOne({ where: { id: dropoff }, relations: { owner: true } });
+      isOwningPartner = shop?.owner?.id === actorId;
+    }
+    if (!isStaff && !isDonor && !isApprovedCollector && !isOwningPartner) throw denied();
+    return { itemId };
+  }
 
   private resolveQrCode(item: Item): string {
     if (typeof item.qrCodeUrl === 'string' && item.qrCodeUrl.trim()) {
@@ -366,5 +407,21 @@ export class QrService {
         scan_events: scanEvents,
       };
     });
+  }
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+// Item QR codes encode either `<base>/qr/item/<uuid>/view` or the bare item id.
+export function parseItemQrPayload(payload: string): string | null {
+  const value = typeof payload === 'string' ? payload.trim() : '';
+  if (UUID.test(value)) return value.toLowerCase();
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+    const match = url.pathname.match(/^\/qr\/item\/([^/]+)\/view\/?$/);
+    return match && UUID.test(match[1]) ? match[1].toLowerCase() : null;
+  } catch {
+    return null;
   }
 }
