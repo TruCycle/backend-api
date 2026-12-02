@@ -17,7 +17,7 @@
 
 ## Ade's actions, in order
 
-Each step links to the detail. Steps marked **(release window)** go with the coordinated frontend and backend release in `../release/closeout-plan.md`.
+Each step links to the detail.
 
 1. **Confirm the staging state** (read-only): DNS, Access, the Railway services, and the old staging service's `DB_HOST`. ([S02 step 0](s02-isolated-staging.md#step-0-confirm-the-current-state-ade-read-only))
 2. **Run the read-only RLS and grant queries** on production, and check the Supabase Data API setting. ([RLS §2](rls-options.md#2-read-only-checks-ade-production-and-staging))
