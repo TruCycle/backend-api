@@ -4,6 +4,7 @@ import { IsIn, IsNotEmpty, IsObject, IsOptional, IsString, IsUUID, MaxLength } f
 
 import { AuthUser } from '../../common/decorators/auth-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { LimitRequests } from '../../common/security/request-rate-limit';
 import { ClaimsService } from '../claims/claims.service';
 
 import { DropoffScanDto, ShopScanDto } from './dto/shop-scan.dto';
@@ -68,6 +69,7 @@ export class QrController {
     },
   })
   @ApiOkResponse({ description: 'Scan accepted acknowledgment', schema: { example: { status: 'success', message: 'OK', data: { accepted: true, duplicate: false, idempotencyKey: 'abc123', direction: 'in' } } } })
+  @LimitRequests('qr_scan')
   async scan(@AuthUser() payload: any, @Body() dto: ScanDto, @Headers('idempotency-key') idemp?: string) {
     const { itemId } = await this.qr.authorizeScan(payload, dto);
     return {
@@ -139,6 +141,7 @@ export class QrController {
       },
     },
   })
+  @LimitRequests('qr_write')
   async dropoffIn(
     @AuthUser() user: any,
     @Param('itemId', new ParseUUIDPipe({ version: '4' })) itemId: string,
@@ -172,6 +175,7 @@ export class QrController {
       },
     },
   })
+  @LimitRequests('claim_complete')
   async claimOut(
     @AuthUser() user: any,
     @Param('itemId', new ParseUUIDPipe({ version: '4' })) itemId: string,
@@ -204,6 +208,7 @@ export class QrController {
       },
     },
   })
+  @LimitRequests('qr_write')
   async recycleIn(
     @AuthUser() user: any,
     @Param('itemId', new ParseUUIDPipe({ version: '4' })) itemId: string,
@@ -236,6 +241,7 @@ export class QrController {
       },
     },
   })
+  @LimitRequests('qr_write')
   async recycleOut(
     @AuthUser() user: any,
     @Param('itemId', new ParseUUIDPipe({ version: '4' })) itemId: string,
