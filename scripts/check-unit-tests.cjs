@@ -17,6 +17,7 @@ const reviewedTests = [
   'src/modules/auth/auth-sessions.spec.ts',
   'src/common/security/socket-access.spec.ts',
   'src/common/utils/postcode.spec.ts',
+  'src/modules/users/users-profile-postcode.spec.ts',
   'src/common/utils/safe-log.spec.ts',
   'src/common/utils/operational-log-privacy.spec.ts',
   'src/common/filters/http-exception.filter.spec.ts',
