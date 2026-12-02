@@ -184,3 +184,53 @@ describe.each(['completeClaimOutManual', 'completeClaimOut'] as const)('%s notif
     });
   });
 });
+
+describe('Partner completion is limited to drop-offs at the partner’s own shop', () => {
+  const SHOP = '33333333-3333-4333-8333-333333333333';
+  const partner = (sub: string) => ({ sub, roles: [RoleCode.PARTNER] });
+
+  function withActors() {
+    const setup = approvedExchange();
+    const extra = [
+      { id: 'shop-owner', status: UserStatus.ACTIVE },
+      { id: 'other-partner', status: UserStatus.ACTIVE },
+    ];
+    const original = setup.service['users'].findOne as jest.Mock;
+    (setup.service['users'] as unknown as { findOne: jest.Mock }).findOne = jest.fn(async (query: { where: { id: string } }) =>
+      extra.find(actor => actor.id === query.where.id) ?? original(query));
+    return setup;
+  }
+
+  it.each(['completeClaimOutManual', 'completeClaimOut'] as const)(
+    '%s: a partner cannot complete another person’s exchange claim',
+    async method => {
+      const { service, item, claim, claimRepo, rewards } = withActors();
+      await expect(service[method](partner('other-partner'), item.id, SHOP)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(claim.status).toBe(ClaimStatus.APPROVED);
+      expect(claimRepo.save).not.toHaveBeenCalled();
+      expect(rewards.awardOnClaimComplete).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['completeClaimOutManual', 'completeClaimOut'] as const)(
+    '%s: a partner cannot complete a drop-off at a shop they do not own',
+    async method => {
+      const { service, item, claim, shops } = withActors();
+      item.dropoffLocationId = SHOP;
+      shops.findOne.mockResolvedValue({ id: SHOP, owner: { id: 'shop-owner' } });
+      await expect(service[method](partner('other-partner'), item.id, SHOP)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(claim.status).toBe(ClaimStatus.APPROVED);
+    },
+  );
+
+  it.each(['completeClaimOutManual', 'completeClaimOut'] as const)(
+    '%s: the partner who owns the drop-off shop can still complete it',
+    async method => {
+      const { service, item, claim, shops } = withActors();
+      item.dropoffLocationId = SHOP;
+      shops.findOne.mockResolvedValue({ id: SHOP, owner: { id: 'shop-owner' } });
+      await expect(service[method](partner('shop-owner'), item.id, SHOP)).resolves.toMatchObject({ status: ClaimStatus.COMPLETE });
+      expect(claim.status).toBe(ClaimStatus.COMPLETE);
+    },
+  );
+});
