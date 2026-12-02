@@ -197,7 +197,7 @@ describe('QA fixture cleanup (admin only, flag gated)', () => {
       const accounts = sqlLog.find((entry) => entry.tag === 'accounts');
       expect(accounts?.params).toEqual([['qa.donor@example.invalid', 'qa.collector@example.invalid'], new Date(CUTOFF)]);
       expect(accounts?.sql).toMatch(/lower\(u\.email\) = ANY\(\$1::text\[\]\)/);
-      expect(accounts?.sql).toMatch(/u\.created_at < \$2::timestamptz/);
+      expect(accounts?.sql).toMatch(/u\."createdAt" < \$2::timestamptz/);
       for (const entry of sqlLog) expect(entry.sql).not.toMatch(/\bI?LIKE\b|SIMILAR TO|~\*?/i);
     });
 
@@ -248,7 +248,9 @@ describe('QA fixture cleanup (admin only, flag gated)', () => {
 
     it('lists every counterpart impact on other users and marks the plan blocked', async () => {
       const counterpartTags = [
-        'claims_with_other_users', 'message_rooms_with_other_users', 'reviews_with_other_users',
+        'claims_with_other_users', 'message_rooms_with_other_users', 'messages_with_other_users',
+        'message_read_receipts_with_other_users', 'message_attachments_with_other_users', 'item_scans_at_shops',
+        'reviews_with_other_users',
         'found_item_claims_with_other_users', 'found_item_reports_with_other_users',
         'found_item_observations_with_other_users', 'others_items_approved_for_qa_collectors',
         'pickup_orders', 'users_referred_by_qa_accounts', 'shops_owned_by_qa_accounts',

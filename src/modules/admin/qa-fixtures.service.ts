@@ -12,19 +12,27 @@ import { User, UserStatus } from '../users/user.entity';
 import { MAX_QA_FIXTURE_ACCOUNTS, readQaFixtureConfig } from './qa-fixtures.config';
 
 /*
- * Table and column names come from src/database/migrations, not entity property names.
+ * Column names follow the runtime schema, not the migration text: production was built by
+ * migrations 001-026 plus TypeORM entity sync (rehearsal 2b), then 027-036. That left
+ * camelCase columns on "user" ("createdAt", "referredBy"), message_room ("userOneId",
+ * "userTwoId"), message ("roomId", "senderId"), wallet ("ownerId") and ledger_entry
+ * ("walletId"); everything else is snake_case. scripts/qa-fixtures-postgres-check.sh runs
+ * these queries against that schema.
  * Every query takes $1 = the matched QA account ids, except the account match itself.
  * Each query starts with a qa:<name> tag comment so tests can tell them apart.
  */
 const QA = '$1::uuid[]';
 const QA_ITEMS = `(SELECT id FROM item WHERE donor_id = ANY(${QA}))`;
 const QA_FOUND_ITEMS = `(SELECT id FROM found_item WHERE poster_id = ANY(${QA}))`;
-const QA_ROOMS = `(SELECT id FROM message_room WHERE user_one_id = ANY(${QA}) OR user_two_id = ANY(${QA}))`;
-const QA_MESSAGES = `(SELECT id FROM message WHERE room_id IN ${QA_ROOMS})`;
+// Rooms where both members are QA accounts, and their messages.
+const QA_ONLY_ROOMS = `(SELECT id FROM message_room WHERE "userOneId" = ANY(${QA}) AND "userTwoId" = ANY(${QA}))`;
+const QA_ONLY_MESSAGES = `(SELECT id FROM message WHERE "roomId" IN ${QA_ONLY_ROOMS})`;
 
-// Rows that go with the accounts: ON DELETE CASCADE from "user" (directly or through
-// item, found_item, message_room, message or wallet). user_role is not created by any
-// migration here, so its rows are also deleted explicitly before the accounts.
+// QA-owned rows that go with the accounts through ON DELETE CASCADE (directly from "user",
+// or through item, found_item, message_room, message or wallet). Each condition counts only
+// rows that involve no one else; rows that also involve another user are counterpart_impact
+// below, and any of those blocks the removal, so on a confirmed run these are exactly the
+// rows removed. user_role is not created by any migration, so it is also deleted explicitly.
 const CASCADED_TABLES: [table: string, where: string][] = [
   ['user_role', `user_id = ANY(${QA})`],
   ['kyc_profile', `user_id = ANY(${QA})`],
@@ -32,33 +40,42 @@ const CASCADED_TABLES: [table: string, where: string][] = [
   ['notification', `user_id = ANY(${QA})`],
   ['auth_session', `user_id = ANY(${QA})`],
   ['auth_email_outbox', `user_id = ANY(${QA})`],
-  ['wallet', `owner_id = ANY(${QA})`],
-  ['ledger_entry', `wallet_id IN (SELECT id FROM wallet WHERE owner_id = ANY(${QA}))`],
+  ['wallet', `"ownerId" = ANY(${QA})`],
+  ['ledger_entry', `"walletId" IN (SELECT id FROM wallet WHERE "ownerId" = ANY(${QA}))`],
   ['user_progress', `user_id = ANY(${QA})`],
   ['user_streak', `user_id = ANY(${QA})`],
   ['user_badge', `user_id = ANY(${QA})`],
   ['point_transaction', `user_id = ANY(${QA})`],
-  ['user_review', `target_user_id = ANY(${QA}) OR reviewer_user_id = ANY(${QA})`],
+  ['user_review', `target_user_id = ANY(${QA}) AND reviewer_user_id = ANY(${QA})`],
   ['item', `donor_id = ANY(${QA})`],
-  ['claim', `item_id IN ${QA_ITEMS} OR collector_id = ANY(${QA})`],
-  ['item_scan_event', `item_id IN ${QA_ITEMS}`],
+  ['claim', `item_id IN ${QA_ITEMS} AND collector_id = ANY(${QA})`],
+  ['item_scan_event', `item_id IN ${QA_ITEMS} AND shop_id IS NULL`],
   ['found_item', `poster_id = ANY(${QA})`],
-  ['found_item_claim', `found_item_id IN ${QA_FOUND_ITEMS} OR claimer_id = ANY(${QA})`],
-  ['found_item_report', `found_item_id IN ${QA_FOUND_ITEMS} OR reporter_id = ANY(${QA})`],
-  ['found_item_observation', `found_item_id IN ${QA_FOUND_ITEMS} OR observer_id = ANY(${QA})`],
-  ['message_room', `user_one_id = ANY(${QA}) OR user_two_id = ANY(${QA})`],
-  ['message', `room_id IN ${QA_ROOMS} OR sender_id = ANY(${QA})`],
-  ['message_read_receipt', `message_id IN ${QA_MESSAGES} OR user_id = ANY(${QA})`],
-  ['message_attachment', `message_id IN ${QA_MESSAGES} OR uploader_id = ANY(${QA})`],
+  ['found_item_claim', `found_item_id IN ${QA_FOUND_ITEMS} AND claimer_id = ANY(${QA})`],
+  ['found_item_report', `found_item_id IN ${QA_FOUND_ITEMS} AND reporter_id = ANY(${QA})`],
+  ['found_item_observation', `found_item_id IN ${QA_FOUND_ITEMS} AND observer_id = ANY(${QA})`],
+  ['message_room', `id IN ${QA_ONLY_ROOMS}`],
+  ['message', `"roomId" IN ${QA_ONLY_ROOMS}`],
+  ['message_read_receipt', `message_id IN ${QA_ONLY_MESSAGES} AND user_id = ANY(${QA})`],
+  ['message_attachment', `message_id IN ${QA_ONLY_MESSAGES} AND uploader_id = ANY(${QA})`],
 ];
 
-// Anything here would delete, null out or orphan another user's data, or (pickup_order,
-// ON DELETE RESTRICT) make the delete fail. One row blocks the removal.
+// Anything here would delete, null out or leave dangling another user's data, or (pickup_order,
+// ON DELETE RESTRICT) make the delete fail. One row blocks the removal. Each query returns the
+// blocking rows' ids (message_read_receipt and message_attachment have no id column, so their
+// message_id is returned).
 const COUNTERPART_QUERIES: Record<string, string> = {
   claims_with_other_users: `SELECT c.id FROM claim c JOIN item i ON i.id = c.item_id
     WHERE (i.donor_id = ANY(${QA})) <> (c.collector_id = ANY(${QA}))`,
   message_rooms_with_other_users: `SELECT id FROM message_room
-    WHERE (user_one_id = ANY(${QA})) <> (user_two_id = ANY(${QA}))`,
+    WHERE ("userOneId" = ANY(${QA})) <> ("userTwoId" = ANY(${QA}))`,
+  // message."senderId" is ON DELETE SET NULL: a QA message in someone else's room would be altered.
+  messages_with_other_users: `SELECT id FROM message
+    WHERE "senderId" = ANY(${QA}) AND "roomId" NOT IN ${QA_ONLY_ROOMS}`,
+  message_read_receipts_with_other_users: `SELECT message_id AS id FROM message_read_receipt
+    WHERE (user_id = ANY(${QA})) <> (message_id IN ${QA_ONLY_MESSAGES})`,
+  message_attachments_with_other_users: `SELECT message_id AS id FROM message_attachment
+    WHERE (uploader_id = ANY(${QA})) <> (message_id IN ${QA_ONLY_MESSAGES})`,
   reviews_with_other_users: `SELECT id FROM user_review
     WHERE (target_user_id = ANY(${QA})) <> (reviewer_user_id = ANY(${QA}))`,
   found_item_claims_with_other_users: `SELECT x.id FROM found_item_claim x JOIN found_item f ON f.id = x.found_item_id
@@ -67,12 +84,16 @@ const COUNTERPART_QUERIES: Record<string, string> = {
     WHERE (f.poster_id = ANY(${QA})) <> (x.reporter_id = ANY(${QA}))`,
   found_item_observations_with_other_users: `SELECT x.id FROM found_item_observation x JOIN found_item f ON f.id = x.found_item_id
     WHERE (f.poster_id = ANY(${QA})) <> (x.observer_id = ANY(${QA}))`,
+  // A QA listing scanned at a shop (drop-off or collection) is part of that shop's history.
+  item_scans_at_shops: `SELECT id FROM item_scan_event WHERE item_id IN ${QA_ITEMS} AND shop_id IS NOT NULL`,
   // item.approved_collector_id has no foreign key: it would be left pointing at a removed account.
   others_items_approved_for_qa_collectors: `SELECT id FROM item
     WHERE approved_collector_id = ANY(${QA}) AND NOT (donor_id = ANY(${QA}))`,
+  // customer_id is ON DELETE RESTRICT; origin_address_id is SET NULL on someone else's order.
   pickup_orders: `SELECT id FROM pickup_order
     WHERE customer_id = ANY(${QA}) OR origin_address_id IN (SELECT id FROM address WHERE user_id = ANY(${QA}))`,
-  users_referred_by_qa_accounts: `SELECT id FROM "user" WHERE referred_by = ANY(${QA}) AND NOT (id = ANY(${QA}))`,
+  // "referredBy" has no foreign key in the runtime schema: it would be left dangling.
+  users_referred_by_qa_accounts: `SELECT id FROM "user" WHERE "referredBy" = ANY(${QA}) AND NOT (id = ANY(${QA}))`,
   shops_owned_by_qa_accounts: `SELECT id FROM shop WHERE owner_user_id = ANY(${QA})`,
 };
 
@@ -168,8 +189,8 @@ export class QaFixturesService {
   private async plan(manager: EntityManager, matching: Matching, actor: string, dryRun: boolean): Promise<QaFixturePlan> {
     const allowlist = new Set(matching.emails);
     const rows: { id: string; email: string; created_at: Date | string }[] = await manager.query(
-      `/* qa:accounts */ SELECT u.id, lower(u.email) AS email, u.created_at FROM "user" u
-        WHERE lower(u.email) = ANY($1::text[]) AND u.created_at < $2::timestamptz ORDER BY u.id`,
+      `/* qa:accounts */ SELECT u.id, lower(u.email) AS email, u."createdAt" AS created_at FROM "user" u
+        WHERE lower(u.email) = ANY($1::text[]) AND u."createdAt" < $2::timestamptz ORDER BY u.id`,
       [matching.emails, matching.createdBefore],
     );
     // Re-check in code: exact allowlist and strictly before the cutoff.
@@ -201,8 +222,7 @@ export class QaFixturesService {
     const foundItems: QaFixturePlan['found_items'] = await manager.query(
       `/* qa:owned_found_items */ SELECT id, title, status FROM found_item WHERE poster_id = ANY(${QA}) ORDER BY id`, [ids]);
     const rooms: QaFixturePlan['message_rooms'] = await manager.query(
-      `/* qa:owned_message_rooms */ SELECT id FROM message_room
-        WHERE user_one_id = ANY(${QA}) AND user_two_id = ANY(${QA}) ORDER BY id`, [ids]);
+      `/* qa:owned_message_rooms */ SELECT id FROM message_room WHERE id IN ${QA_ONLY_ROOMS} ORDER BY id`, [ids]);
     const counted: { table_name: string; n: number | string }[] = await manager.query(
       `/* qa:owned_counts */ ${CASCADED_TABLES
         .map(([table, where]) => `SELECT '${table}' AS table_name, count(*)::int AS n FROM ${table} WHERE ${where}`)
