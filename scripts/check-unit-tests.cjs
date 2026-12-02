@@ -19,6 +19,8 @@ const reviewedTests = [
   'src/common/security/client-address.spec.ts',
   'src/common/security/request-rate-limit.spec.ts',
   'src/common/security/request-rate-limit-coverage.spec.ts',
+  'src/modules/health/request-rate-readiness.spec.ts',
+  'src/modules/messages/messages-send-budget.spec.ts',
   'src/common/utils/postcode.spec.ts',
   'src/common/utils/safe-log.spec.ts',
   'src/common/utils/operational-log-privacy.spec.ts',

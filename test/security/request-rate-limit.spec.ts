@@ -1,10 +1,11 @@
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { Controller, INestApplication, Post, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { getDataSourceToken } from '@nestjs/typeorm';
 import request from 'supertest';
 
 import { HttpExceptionFilter } from '../../src/common/filters/http-exception.filter';
 import { JwtAuthGuard } from '../../src/common/guards/jwt-auth.guard';
+import { LimitAuthOperation } from '../../src/modules/auth/auth-rate-limit.guard';
 import { UsersController } from '../../src/modules/users/users.controller';
 import { UsersService } from '../../src/modules/users/users.service';
 
@@ -32,7 +33,7 @@ async function boot(query: jest.Mock) {
 }
 
 const patch = (app: INestApplication) =>
-  request(app.getHttpServer()).patch('/users/me/profile').set('X-Forwarded-For', '203.0.113.7').send({ first_name: 'Synthetic' });
+  request(app.getHttpServer()).patch('/users/me/profile').set('X-Forwarded-For', '81.2.69.7').send({ first_name: 'Synthetic' });
 
 describe('Request rate limits over HTTP', () => {
   afterEach(() => { process.env = { ...saved }; });
@@ -62,9 +63,52 @@ describe('Request rate limits over HTTP', () => {
     await patch(app).expect(200);
     const limited = await patch(app).expect(429);
     expect(limited.headers['retry-after']).toBe('42');
-    expect(query.mock.calls.map((call) => call[1][1])).toEqual(['ip', 'account', 'ip', 'account', 'ip', 'account']);
-    expect(JSON.stringify(query.mock.calls)).not.toContain('203.0.113.7');
+    // Account first: the third request is refused by the account budget without spending the address budget.
+    expect(query.mock.calls.map((call) => call[1][1])).toEqual(['account', 'ip', 'account', 'ip', 'account']);
+    expect(JSON.stringify(query.mock.calls)).not.toContain('81.2.69.7');
     expect(JSON.stringify(query.mock.calls)).not.toContain(USER.sub);
+    await app.close();
+  });
+});
+
+@Controller('auth')
+class AuthProbeController {
+  @Post('login')
+  @LimitAuthOperation('login')
+  login() { return { ok: true }; }
+}
+
+describe('Auth routes: the address budget runs before the global AUTH_RATE_LIMITS budget', () => {
+  afterEach(() => { process.env = { ...saved }; });
+
+  it('a request refused by its address budget never spends the global login budget', async () => {
+    process.env.AUTH_RATE_LIMITS = JSON.stringify({ register: 5, login: 5, google: 5, resend: 5, reset_request: 5, reset_attempt: 5 });
+    process.env.REQUEST_RATE_LIMITS = '{"login":{"ip":1}}';
+    process.env.REQUEST_RATE_LIMIT_KEY = 'cd'.repeat(32);
+    process.env.DB_LOGGING = 'false';
+    const tables: string[] = [];
+    let addressHits = 0;
+    const query = jest.fn(async (sql: string) => {
+      if (sql.includes('public.request_rate_counter')) {
+        tables.push('request');
+        addressHits += 1;
+        return [{ allowed: addressHits <= 1, retry_after: 30 }];
+      }
+      tables.push('auth');
+      return [{ allowed: true, retry_after: 30 }];
+    });
+    const module = await Test.createTestingModule({
+      controllers: [AuthProbeController],
+      providers: [{ provide: getDataSourceToken(), useValue: { query } }],
+    }).compile();
+    const app = module.createNestApplication();
+    app.useGlobalFilters(new HttpExceptionFilter());
+    await app.init();
+    const login = () => request(app.getHttpServer()).post('/auth/login').set('X-Forwarded-For', '81.2.69.7');
+    await login().expect(201);
+    const refused = await login().expect(429);
+    expect(refused.headers['retry-after']).toBe('30');
+    expect(tables).toEqual(['request', 'auth', 'request']);
     await app.close();
   });
 });

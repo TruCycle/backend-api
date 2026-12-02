@@ -1,5 +1,6 @@
-import { INTERCEPTORS_METADATA } from '@nestjs/common/constants';
+import { GUARDS_METADATA, INTERCEPTORS_METADATA } from '@nestjs/common/constants';
 
+import { AuthRateLimitGuard } from '../../modules/auth/auth-rate-limit.guard';
 import { AuthController } from '../../modules/auth/auth.controller';
 import { ClaimsController } from '../../modules/claims/claims.controller';
 import { ItemsController } from '../../modules/items/items.controller';
@@ -8,7 +9,7 @@ import { QrController } from '../../modules/qr/qr.controller';
 import { ReviewsController } from '../../modules/reviews/reviews.controller';
 import { UsersController } from '../../modules/users/users.controller';
 
-import { requestRateOperationOf, RequestRateLimitInterceptor } from './request-rate-limit';
+import { requestRateOperationOf, RequestRateLimitGuard, RequestRateLimitInterceptor } from './request-rate-limit';
 
 // Each abuse-prone write named in SEC-TC-REL-04 carries a per-address and per-account budget.
 const covered: Array<[string, { prototype: object }, string, string]> = [
@@ -37,10 +38,16 @@ const covered: Array<[string, { prototype: object }, string, string]> = [
 // POST /messages/rooms/:roomId/messages/image is refused by MessageAttachmentsUnavailableGuard
 // before any interceptor runs, so it has no budget until attachments return.
 describe('request rate-limit coverage', () => {
-  it.each(covered)('%s is limited as %s', (_route, controller, method, operation) => {
+  it.each(covered)('%s is limited as %s', (route, controller, method, operation) => {
     const handler = (controller.prototype as Record<string, unknown>)[method] as object;
     expect(handler).toBeInstanceOf(Function);
     expect(requestRateOperationOf(handler)).toBe(operation);
-    expect(Reflect.getMetadata(INTERCEPTORS_METADATA, handler)).toContain(RequestRateLimitInterceptor);
+    if (route.startsWith('POST /auth/')) {
+      // The address budget runs first, so a refused request never spends the global AUTH_RATE_LIMITS budget.
+      expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toEqual([RequestRateLimitGuard, AuthRateLimitGuard]);
+      expect(Reflect.getMetadata(INTERCEPTORS_METADATA, handler)).toBeUndefined();
+    } else {
+      expect(Reflect.getMetadata(INTERCEPTORS_METADATA, handler)).toContain(RequestRateLimitInterceptor);
+    }
   });
 });
