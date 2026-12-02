@@ -19,7 +19,8 @@
     "test": "jest --passWithNoTests",
     "test:unit": "node scripts/check-unit-tests.cjs",
     "test:watch": "jest --watch",
-    "test:cov": "jest --coverage"
+    "test:cov": "jest --coverage",
+    "test:security": "jest -c jest.security.config.ts"
   },
   "dependencies": {
     "@nestjs/common": "^10.0.0",

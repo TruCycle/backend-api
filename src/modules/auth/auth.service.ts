@@ -26,6 +26,7 @@ import { AuthSessionsService } from './auth-sessions.service';
 import { AuthEmailOutboxService } from './auth-email-outbox.service';
 import { PARTNER_BY_APPROVAL_MESSAGE, partnerSelfSignupEnabled } from './partner-signup-policy';
 import { ItemGeocodingService } from '../items/item-geocoding.service';
+import { USER_SELECT_WITH_CREDENTIALS } from '../users/user-credentials';
 
 @Injectable()
 export class AuthService {
@@ -135,7 +136,7 @@ export class AuthService {
   }
 
   async login(email: string, password: string) {
-    const user = await this.users.findOne({ where: { email } });
+    const user = await this.users.findOne({ where: { email }, select: USER_SELECT_WITH_CREDENTIALS });
     if (!user || !user.passwordHash) throw new UnauthorizedException('Invalid credentials');
     const checkedPasswordHash = user.passwordHash;
     const ok = await this.passwordService.compare(password, checkedPasswordHash);
@@ -458,7 +459,7 @@ export class AuthService {
   async resetPassword(email: string, otp: string, newPassword: string): Promise<void> {
     const normalizedEmail = email.trim().toLowerCase();
     const normalizedOtp = otp.trim();
-    const user = await this.users.findOne({ where: { email: normalizedEmail } });
+    const user = await this.users.findOne({ where: { email: normalizedEmail }, select: USER_SELECT_WITH_CREDENTIALS });
     if (!user) {
       throw new UnauthorizedException('Invalid or expired OTP');
     }
@@ -480,7 +481,7 @@ export class AuthService {
     const hash = await this.passwordService.hash(newPassword);
     await this.users.manager.transaction(async manager => {
       const users = manager.getRepository(User);
-      const locked = await users.findOne({ where: { id: user.id }, loadEagerRelations: false, lock: { mode: 'pessimistic_write' } });
+      const locked = await users.findOne({ where: { id: user.id }, select: USER_SELECT_WITH_CREDENTIALS, loadEagerRelations: false, lock: { mode: 'pessimistic_write' } });
       if (!locked || locked.email !== normalizedEmail || locked.status === UserStatus.DELETED || locked.status === UserStatus.SUSPENDED || locked.resetOtpHash !== acceptedOtpHash ||
           !locked.resetOtpExpiresAt || new Date(locked.resetOtpExpiresAt).getTime() <= Date.now()) throw new UnauthorizedException('Invalid or expired OTP');
       locked.passwordHash = hash; locked.resetOtpHash = null; locked.resetOtpExpiresAt = null;

@@ -158,6 +158,17 @@ describe('AuthService', () => {
     expect(res.tokens.refreshToken).toBe('jwt-token');
   });
 
+  it('loads the hidden password hash explicitly when logging in', async () => {
+    const hash = await password.hash('Password123!');
+    userRepo.findOne.mockImplementation(async ({ where }: any) =>
+      where?.email ? { id: 'u1', email: 'a@b.com', passwordHash: hash, status: UserStatus.ACTIVE } : { id: 'u1', email: 'a@b.com', status: UserStatus.ACTIVE });
+    userRoleRepo.find = jest.fn().mockResolvedValue([{ role: { code: RoleCode.CUSTOMER } }]);
+    await service.login('a@b.com', 'Password123!');
+    expect(userRepo.findOne).toHaveBeenCalledWith(expect.objectContaining({
+      where: { email: 'a@b.com' }, select: expect.objectContaining({ passwordHash: true }),
+    }));
+  });
+
   it('rejects invalid credentials', async () => {
     userRepo.findOne.mockResolvedValue({ id: 'u1', email: 'a@b.com', passwordHash: 'nope', status: UserStatus.ACTIVE });
     await expect(service.login('a@b.com', 'wrong')).rejects.toThrow('Invalid credentials');
