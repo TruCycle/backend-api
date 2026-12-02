@@ -18,6 +18,7 @@
     "migration:run": "ts-node -r tsconfig-paths/register ./src/scripts/run-migrations.ts",
     "test": "jest --passWithNoTests",
     "test:unit": "node scripts/check-unit-tests.cjs",
+    "test:actions": "node --test scripts/check-pinned-actions.test.cjs",
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage"
   },
