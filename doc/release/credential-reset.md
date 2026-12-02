@@ -88,7 +88,7 @@ openssl rand -hex 64
 Set the output as `JWT_SECRET` on the Railway backend service and redeploy. Do not paste the value anywhere else. Side effects:
 
 - **Email-verification links stop working.** They are signed with `JWT_SECRET`. Pending users must use "resend verification" to get a new link.
-- **The redeploy drops open websocket connections.** Clients reconnect and must authenticate again. Sockets that stay open are re-checked only when they send an event, so the redeploy is what closes them promptly.
+- **The redeploy drops open websocket connections.** Clients reconnect and must authenticate again. An open socket is re-checked only when the server sends an event to it, so the redeploy is what closes them promptly.
 
 ## What users experience
 
