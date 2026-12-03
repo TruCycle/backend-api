@@ -846,8 +846,8 @@ export class ItemsService {
   private displayName(user: User): string {
     const name = [user.firstName, user.lastName].filter(Boolean).join(' ').trim();
     if (name) return name;
-    if (typeof user.email === 'string') return user.email.split('@')[0];
-    return '';
+    // SEC-TC-REL-15: public-facing names never come from the email address.
+    return 'TruCycle member';
   }
 
   private async buildOwnerDetails(userId: string) {
