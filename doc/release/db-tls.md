@@ -18,6 +18,7 @@
   - `Database TLS: off (DB_SSL is not "true"); database traffic is not encrypted.`
   - `Database TLS: on; server certificate verified against DB_SSL_CA.`
   - `Database TLS: on; server certificate verified against the system CA store.`
+- `npm run db:tls-check` takes no arguments, so `npm run` is safe in PowerShell here.
 - The operator scripts (`run-migrations`, `reset-credentials`, `notify-credential-reset`) use the same settings. When `DB_SSL_CA` is set, they don't need `NODE_EXTRA_CA_CERTS`.
 - `DB_HOST` must be a host name, not an IP address. The `pg` driver only checks the certificate name for host names. Production uses `aws-1-eu-west-2.pooler.supabase.com`.
 
@@ -44,7 +45,7 @@ Follow `credential-reset-windows.md` steps 1 to 3: Node, a checkout of `main` th
 Remove-Item Env:NODE_EXTRA_CA_CERTS -ErrorAction SilentlyContinue
 $env:DB_SSL = 'true'
 $env:DB_SSL_CA = Get-Content -Raw "$HOME\supabase-prod-ca.crt"
-npx ts-node -r tsconfig-paths/register ./src/scripts/check-db-tls.ts
+npm run db:tls-check
 $LASTEXITCODE
 ```
 

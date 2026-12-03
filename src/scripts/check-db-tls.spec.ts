@@ -85,6 +85,18 @@ describe('npm run db:tls-check', () => {
     expect(odd.lines.join('\n')).not.toContain('pw-value-123');
   });
 
+  it('logs in with the same defaults as the app when DB_PASS is unset', async () => {
+    const t = setup({ DB_HOST: 'db.synthetic.invalid', DB_SSL: 'true' }, async () => ({ encrypted: true }));
+    await t.run();
+    expect(t.connect).toHaveBeenCalledWith(expect.objectContaining({ port: 5432, user: 'postgres', password: 'postgres', database: 'trucycle' }));
+  });
+
+  it('validates DB_SSL_CA before saying TLS is on', async () => {
+    const t = setup({ ...target, DB_SSL: 'true', DB_SSL_CA: 'oops-not-a-cert' }, async () => ({ encrypted: true }));
+    await t.run();
+    expect(t.lines.join('\n')).not.toContain('Database TLS: on');
+  });
+
   it('never prints the password', async () => {
     const t = setup({ ...target, DB_SSL: 'true', DB_SSL_CA: PEM }, async () => ({ encrypted: true, protocol: 'TLSv1.2' }));
     await t.run();

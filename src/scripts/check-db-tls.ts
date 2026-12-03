@@ -55,14 +55,22 @@ export async function runDbTlsCheck(env: NodeJS.ProcessEnv, deps: DbTlsCheckDeps
   const settings = {
     host: env.DB_HOST,
     port: parseInt(env.DB_PORT || '5432', 10),
+    // Same defaults as src/config/configuration.ts, so the check logs in exactly as the app would.
     user: env.DB_USER || 'postgres',
-    password: env.DB_PASS || '',
+    password: env.DB_PASS || 'postgres',
     name: env.DB_NAME || 'trucycle',
     ssl: env.DB_SSL === 'true',
     sslCa: env.DB_SSL_CA || undefined,
     logging: false,
   };
   print(`Target database: ${settings.name} on ${settings.host}:${settings.port}`);
+  let ssl: DatabaseSslOption;
+  try {
+    ssl = databaseSslOption(settings);
+  } catch (error) {
+    print(error instanceof DatabaseTlsError ? error.message : 'DB_SSL_CA could not be read.');
+    return 1;
+  }
   print(describeDatabaseTls(settings));
   if (!settings.ssl) {
     print('Nothing checked. Set DB_SSL=true (and DB_SSL_CA) in this window to test TLS.');
@@ -70,13 +78,6 @@ export async function runDbTlsCheck(env: NodeJS.ProcessEnv, deps: DbTlsCheckDeps
   }
   if (!settings.sslCa?.trim() && env.NODE_EXTRA_CA_CERTS) {
     print('Refused: NODE_EXTRA_CA_CERTS is set in this window but Railway does not have it, so the result would not match. Set DB_SSL_CA instead, or remove NODE_EXTRA_CA_CERTS.');
-    return 1;
-  }
-  let ssl: DatabaseSslOption;
-  try {
-    ssl = databaseSslOption(settings);
-  } catch (error) {
-    print(error instanceof DatabaseTlsError ? error.message : 'DB_SSL_CA could not be read.');
     return 1;
   }
   const options = buildDatabaseOptions(settings);
@@ -103,8 +104,9 @@ interface PgClient {
 }
 
 async function connectWithPg(options: TlsConnectOptions): Promise<TlsProbe> {
-  // @ts-expect-error -- pg is a runtime dependency without bundled types, and @types/pg is not installed.
-  const pg: { Client: new (config: object) => PgClient } = await import('pg');
+  // pg ships no type declarations here; a non-literal specifier keeps typecheck independent of @types/pg.
+  const moduleName: string = 'pg';
+  const pg = (await import(moduleName)) as { Client: new (config: object) => PgClient };
   const client = new pg.Client({ ...options, connectionTimeoutMillis: 15000 });
   try {
     await client.connect();
