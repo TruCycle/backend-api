@@ -37,14 +37,15 @@ export class User {
   @Column({ type: 'text', nullable: true })
   postcode?: string | null;
 
-  @Column({ type: 'text', nullable: true })
+  // Never loaded by default; see user-credentials.ts.
+  @Column({ type: 'text', nullable: true, select: false })
   passwordHash?: string | null;
 
   // Google account subject id ("sub" claim), set when a user signs in with Google.
   @Column({ name: 'google_id', type: 'text', nullable: true })
   googleId?: string | null;
 
-  @Column({ name: 'reset_otp_hash', type: 'text', nullable: true })
+  @Column({ name: 'reset_otp_hash', type: 'text', nullable: true, select: false })
   resetOtpHash?: string | null;
 
   @Column({ name: 'reset_otp_expires_at', type: 'timestamptz', nullable: true })

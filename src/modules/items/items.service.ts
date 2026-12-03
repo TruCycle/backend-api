@@ -16,6 +16,7 @@ import { User, UserStatus } from '../users/user.entity';
 
 import { Co2EstimationService } from './co2-estimation.service';
 import { selectDonorViewClaims } from './donor-claim-selection';
+import { groupDonorItemClaims } from './donor-item-claims';
 import { CreateItemDto, CreateItemImageDto } from './dto/create-item.dto';
 import { SearchItemsDto } from './dto/search-items.dto';
 import { UpdateItemDto } from './dto/update-item.dto';
@@ -411,18 +412,14 @@ export class ItemsService {
     const claimMap = selectDonorViewClaims(claimRows, isHandoffV2Enabled());
 
     const dropoffMap = await this.loadDropoffLocations(rows.map((item) => item.dropoffLocationId));
+    // `claim` keeps the legacy single-claim choice (last row) while the handoff flag is off;
+    // `claims` lists every claim (SEC-TC-REL-08). With the flag on, `claim` may differ from
+    // claims[0] when no claim is approved.
+    const claimsByItem = groupDonorItemClaims(claimRows);
 
     const items = rows.map((item) => {
       const claim = claimMap.get(item.id);
       const metadata = this.sanitizeMetadata(item.metadata ?? undefined);
-      const collector = claim?.collector;
-      const collectorDetails = collector
-        ? {
-          id: collector.id,
-          name: this.displayName(collector),
-          profile_image: collector.profileImageUrl ?? null,
-        }
-        : null;
 
       const latitude =
         typeof item.latitude === 'number' && Number.isFinite(item.latitude) ? Number(item.latitude) : null;
@@ -436,6 +433,7 @@ export class ItemsService {
       return {
         id: item.id,
         title: typeof item.title === 'string' ? item.title.trim() : '',
+        description: this.descriptionForOutput(item.description),
         status: item.status,
         condition: item.condition,
         category: item.category,
@@ -465,15 +463,8 @@ export class ItemsService {
         },
         dropoff_location: dropoffMap.get(this.sanitizeShopId(item.dropoffLocationId)) ?? null,
         created_at: this.formatDate(item.createdAt),
-        claim: claim
-          ? {
-            id: claim.id,
-            status: claim.status,
-            approved_at: this.formatDate(claim.approvedAt),
-            completed_at: this.formatDate(claim.completedAt),
-            collector: collectorDetails,
-          }
-          : null,
+        claim: claim ? this.donorClaimSummary(claim) : null,
+        claims: (claimsByItem.get(item.id) ?? []).map((entry) => this.donorClaimSummary(entry)),
         reward: rewardAmount,
         reward_currency: rewardCurrency,
       };
@@ -600,6 +591,10 @@ export class ItemsService {
   }
 
 
+  private descriptionForOutput(value: unknown): string | null {
+    return typeof value === 'string' && value.trim() ? value.trim() : null;
+  }
+
   async getUserImpactMetrics(userId: string) {
     const normalizedUserId = typeof userId === 'string' ? userId.trim() : '';
     if (!normalizedUserId) {
@@ -648,6 +643,14 @@ export class ItemsService {
 
     const monthlyCo2Raw = monthlyRaw?.monthly_co2 == null ? null : this.coerceNumber(monthlyRaw.monthly_co2);
 
+    // Account-wide: every completed claim where this user was the collector or the donor.
+    const completedExchanges = await this.claims
+      .createQueryBuilder('claim')
+      .leftJoin('claim.item', 'item')
+      .where('claim.status = :completedStatus', { completedStatus: ClaimStatus.COMPLETE })
+      .andWhere('(claim.collector_id = :userId OR item.donor_id = :userId)', { userId: normalizedUserId })
+      .getCount();
+
     const goalKg = this.monthlyCo2GoalKg;
     const totalCo2SavedKg = totalCo2Raw === null ? null : this.roundMetric(totalCo2Raw);
     const monthlyAchievedKg = monthlyCo2Raw === null ? null : this.roundMetric(monthlyCo2Raw);
@@ -661,6 +664,7 @@ export class ItemsService {
       total_co2_saved_kg: totalCo2SavedKg,
       items_exchanged: itemsExchanged,
       items_donated: itemsDonated,
+      completed_exchanges: Math.max(0, Math.trunc(this.coerceNumber(completedExchanges))),
       monthly_goal: {
         target_kg: targetKg,
         achieved_kg: monthlyAchievedKg,
@@ -848,11 +852,38 @@ export class ItemsService {
     };
   }
 
+  /** The claim fields a donor sees on their own listings; no collector contact details. */
+  private donorClaimSummary(claim: Claim) {
+    const collector = claim.collector;
+    return {
+      id: claim.id,
+      status: claim.status,
+      approved_at: this.formatDate(claim.approvedAt),
+      completed_at: this.formatDate(claim.completedAt),
+      collector: collector
+        ? {
+          id: collector.id,
+          name: this.donorFacingCollectorName(collector),
+          profile_image: collector.profileImageUrl ?? null,
+        }
+        : null,
+    };
+  }
+
+  /** Same as a named user's display name, but never derived from the email. */
+  private donorFacingCollectorName(user: User): string {
+    const name = [user.firstName, user.lastName]
+      .map((part) => (typeof part === 'string' ? part.trim() : ''))
+      .filter(Boolean)
+      .join(' ');
+    return name || 'TruCycle member';
+  }
+
   private displayName(user: User): string {
     const name = [user.firstName, user.lastName].filter(Boolean).join(' ').trim();
     if (name) return name;
-    if (typeof user.email === 'string') return user.email.split('@')[0];
-    return '';
+    // SEC-TC-REL-15: public-facing names never come from the email address.
+    return 'TruCycle member';
   }
 
   private async buildOwnerDetails(userId: string) {
@@ -967,10 +998,7 @@ export class ItemsService {
     return {
       id: item.id,
       title: typeof item.title === 'string' ? item.title.trim() : item.title,
-      description:
-        typeof item.description === 'string' && item.description.trim()
-          ? item.description.trim()
-          : null,
+      description: this.descriptionForOutput(item.description),
       status: item.status,
       condition: item.condition,
       category: item.category,
@@ -1219,6 +1247,7 @@ export class ItemsService {
     const qb = this.items.createQueryBuilder('item')
       .select('item.id', 'id')
       .addSelect('item.title', 'title')
+      .addSelect('item.description', 'description')
       .addSelect('item.status', 'status')
       .addSelect('item.condition', 'condition')
       .addSelect('item.category', 'category')
@@ -1381,6 +1410,7 @@ export class ItemsService {
       return {
         id: row.id,
         title,
+        description: this.descriptionForOutput(row.description),
         status: row.status,
         condition: row.condition,
         category: row.category,

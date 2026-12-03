@@ -57,6 +57,13 @@ export class ClaimsService {
     private readonly gamification: GamificationService,
   ) { }
 
+  private async partnerOwnsDropoff(partnerId: string, dropoffLocationId?: string | null): Promise<boolean> {
+    const shopId = typeof dropoffLocationId === 'string' ? sanitizeShopId(dropoffLocationId) : '';
+    if (!shopId) return false;
+    const shop = await this.shops.findOne({ where: { id: shopId }, relations: { owner: true } });
+    return shop?.owner?.id === partnerId;
+  }
+
   private ensureCollectorRole(payload: any) {
     if (userHasRole(payload, RoleCode.ADMIN)) {
       return;
@@ -277,7 +284,9 @@ export class ClaimsService {
         throw new ForbiddenException('Drop-off location mismatch');
       }
 
-      if (!isAdmin && !isFacility && !isPartner) {
+      // Partners act as staff only for drop-offs at a shop they own; never for exchanges.
+      const actsAsStaff = isAdmin || isFacility || (isPartner && await this.partnerOwnsDropoff(actor.id, claim.item?.dropoffLocationId));
+      if (!actsAsStaff) {
         if (!claim.collector || claim.collector.id !== actor.id) {
           throw new ForbiddenException('You are not allowed to complete this claim');
         }
@@ -360,7 +369,8 @@ export class ClaimsService {
 
       const donorId = claim.item?.donor?.id;
       const isDonor = donorId === actor.id;
-      const isStaff = isAdmin || isFacility || isPartner;
+      // Partners act as staff only for drop-offs at a shop they own; never for exchanges.
+      const isStaff = isAdmin || isFacility || (isPartner && await this.partnerOwnsDropoff(actor.id, claim.item?.dropoffLocationId));
       const approvedCollectorId = claim.item?.approvedCollectorId;
 
       // The collector lock does not prevent the donor from recording the handoff.

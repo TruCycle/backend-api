@@ -1,7 +1,8 @@
-import { Controller, Get, Header } from '@nestjs/common';
+import { Controller, Get, Header, NotFoundException } from '@nestjs/common';
 import { ApiExcludeController } from '@nestjs/swagger';
 
 import { SkipResponseEnvelope } from '../../common/decorators/skip-response-envelope.decorator';
+import { apiDocsEnabled } from '../../common/security/http-exposure';
 
 @ApiExcludeController()
 @Controller('public/test')
@@ -10,6 +11,8 @@ export class MessagesPublicController {
   @Get('messages')
   @Header('Content-Type', 'text/html; charset=utf-8')
   getTester(): string {
+    // Developer tool: hidden with the API docs (off unless API_DOCS_ENABLED=true).
+    if (!apiDocsEnabled()) throw new NotFoundException();
     return `<!DOCTYPE html>
 <html lang="en">
   <head>
