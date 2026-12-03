@@ -29,3 +29,4 @@ doc/design-critique/*
 
 # Credential-notice ledger (user ids already emailed); local to the operator.
 credentials-notice-sent.txt
+credentials-notice-sent.txt.lock

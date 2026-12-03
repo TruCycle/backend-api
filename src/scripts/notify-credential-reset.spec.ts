@@ -350,7 +350,7 @@ describe('Credential reset notice operator script', () => {
   });
 
   describe('command line', () => {
-    function cli(argv: string[], env: Record<string, string | undefined> = RESEND_ENV, options: { connectError?: Error; locked?: boolean; sendError?: Error } = {}) {
+    function cli(argv: string[], env: Record<string, string | undefined> = RESEND_ENV, options: { connectError?: Error; locked?: boolean; lockError?: Error; sendError?: Error } = {}) {
       const db = fakeDatabase();
       const lines: string[] = [];
       const errors: string[] = [];
@@ -366,6 +366,7 @@ describe('Credential reset notice operator script', () => {
       const release = jest.fn(async () => undefined);
       const lock = jest.fn(async () => {
         if (options.locked) throw Object.assign(new Error('EEXIST'), { code: 'EEXIST' });
+        if (options.lockError) throw options.lockError;
         return release;
       });
       const exitCode = runCredentialNoticeCli(argv, {
@@ -394,6 +395,14 @@ describe('Credential reset notice operator script', () => {
       const dry = cli([]);
       await dry.exitCode;
       expect(dry.lock).not.toHaveBeenCalled();
+    });
+
+    it('reports a lock that cannot be created (for example a missing folder) as such, not as another run', async () => {
+      const missing = cli(['--apply', CONFIRM, '--ledger=no-such-folder/sent.txt'], RESEND_ENV, { lockError: Object.assign(new Error('ENOENT'), { code: 'ENOENT' }) });
+      await expect(missing.exitCode).resolves.toBe(1);
+      expect(missing.send).not.toHaveBeenCalled();
+      expect(missing.output()).toContain('Could not create no-such-folder/sent.txt.lock (Error, code ENOENT). Nothing was sent.');
+      expect(missing.output()).not.toMatch(/Another run/);
     });
 
     it('reports a test send that throws as a failed send, not as "nothing was sent before sending"', async () => {

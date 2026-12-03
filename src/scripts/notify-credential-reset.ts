@@ -394,8 +394,10 @@ export async function runCredentialNoticeCli(argv: readonly string[], deps: Noti
   if (options.apply) {
     try {
       release = await deps.lock(ledgerFile);
-    } catch {
-      deps.error(`Another run is in progress (${ledgerFile}.lock exists). Nothing was sent. If no other run is going, delete the .lock file and retry.`);
+    } catch (error) {
+      deps.error((error as { code?: unknown } | null)?.code === 'EEXIST'
+        ? `Another run is in progress (${ledgerFile}.lock exists). Nothing was sent. If no other run is going, delete the .lock file and retry.`
+        : `Could not create ${ledgerFile}.lock (${describeCause(error)}). Nothing was sent.`);
       return 1;
     }
   }
