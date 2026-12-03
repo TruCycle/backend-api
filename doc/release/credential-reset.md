@@ -97,6 +97,26 @@ Set the output as `JWT_SECRET` on the Railway backend service and redeploy. Do n
 - Pending users (email not yet verified) can reset their password, but still cannot sign in until they verify their email. Their old verification link stops working after the `JWT_SECRET` rotation, so they need "resend verification".
 - Google users sign in with Google as before. A user who had both a password and Google can still use Google straight away.
 
+## Email every user (after the reset)
+
+Script: `src/scripts/notify-credential-reset.ts` (`npm run credentials:notify`). Text: `templates/credentials-notice/` (subject, plain text and HTML), as approved by Ade on 3 Dec 2026. Links go to `https://trucycle.co.uk/reset-password` (the "Forgot password" page); replies go to `help@trucycle.co.uk`; the sender is `MAIL_FROM`.
+
+Run it from the same checkout, after the reset and the `JWT_SECRET` rotation:
+
+```bash
+railway run npm run credentials:notify
+railway run npm run credentials:notify -- --test-to=<an address you own> --confirm=send-reset-notice
+railway run npm run credentials:notify -- --apply --confirm=send-reset-notice
+```
+
+- No flags: dry run. Counts of users with an email (active or pending), split into email sign-in, Google sign-in and pending verification; how many are already sent and how many are left. Sends nothing.
+- `--test-to=<address>`: sends one copy to that address only. No database needed. Use it to check the email in a real inbox first.
+- `--apply`: sends to everyone not yet sent. Needs `--confirm=send-reset-notice`. `--limit=N` caps one run (for a daily sending quota).
+- Resend only: it refuses to send if `BREVO_API_KEY` is set, or `RESEND_API_KEY` or `MAIL_FROM` is missing.
+- Throttled to one send every 600 ms. A rate limit or 5xx is retried twice with backoff; a rejection or timeout is left for the next run. It stops after 5 failures in a row.
+- Resumable: each accepted send adds the user id to `credentials-notice-sent.txt` in the current folder (gitignored). Run the same command again to send to the rest; already-sent users are skipped. Keep the file until the notice is finished, then delete it.
+- Suspended and deleted users are not emailed. Output is counts only.
+
 ## Rollback
 
 **None. The change is irreversible by design.** Restoring the old hashes would restore the exposed credentials. Take a backup before applying anyway (session-mode connection, as in `merge-runbook.md`). It protects you if the run does something unexpected to other columns:
@@ -110,6 +130,8 @@ The dump contains the exposed hashes. Keep it in restricted storage and delete i
 ## Decisions for Ade
 
 These are Ade's decisions. The script does not make them.
+
+Decided on 3 Dec 2026: run the reset that day and email every user with an email address (see "Email every user"). On the ICO question, Ade's decision is that there was no breach; the decision and reasoning are recorded outside this repository.
 
 - **User notification.** Whether and how to tell users why they were signed out and must reset their password, and when (before, during or after the window).
 - **ICO assessment.** Whether the exposure is a personal data breach that must be reported to the ICO within 72 hours of becoming aware of it, and whether affected users must be told directly. Record the decision and the reasoning either way.

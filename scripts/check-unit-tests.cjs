@@ -51,6 +51,7 @@ const reviewedTests = [
   'src/modules/items/items-donor-all-claims.spec.ts',
   'src/modules/reviews/reviews-integrity.spec.ts',
   'src/scripts/reset-credentials.spec.ts',
+  'src/scripts/notify-credential-reset.spec.ts',
   'test/jwt-auth.guard.spec.ts',
 ];
 

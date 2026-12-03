@@ -15,6 +15,10 @@ interface SendEmailParams {
   to: string;
   subject: string;
   html: string;
+  // Optional plain-text part, sent alongside the HTML.
+  text?: string;
+  // Optional Reply-To address.
+  replyTo?: string;
   classifyTransientRejections?: boolean;
 }
 
@@ -141,7 +145,7 @@ export class EmailService implements OnModuleInit {
   private async sendViaBrevo(
     apiKey: string,
     from: string,
-    { to, subject, html, classifyTransientRejections }: SendEmailParams,
+    { to, subject, html, text, replyTo, classifyTransientRejections }: SendEmailParams,
     attachments: EmailAttachment[],
     signal: AbortSignal,
   ): Promise<EmailDeliveryOutcome & { fallbackAllowed: boolean }> {
@@ -152,6 +156,8 @@ export class EmailService implements OnModuleInit {
       subject,
       htmlContent: this.rewriteHtmlForBrevo(html),
     };
+    if (text) payload.textContent = text;
+    if (replyTo) payload.replyTo = { email: replyTo };
 
     if (regularAttachments.length > 0) {
       payload.attachment = regularAttachments.map((attachment) => ({
@@ -180,7 +186,7 @@ export class EmailService implements OnModuleInit {
   private async sendViaResend(
     apiKey: string,
     from: string,
-    { to, subject, html, classifyTransientRejections }: SendEmailParams,
+    { to, subject, html, text, replyTo, classifyTransientRejections }: SendEmailParams,
     attachments: EmailAttachment[],
     signal: AbortSignal,
   ): Promise<EmailDeliveryOutcome> {
@@ -191,7 +197,7 @@ export class EmailService implements OnModuleInit {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ from, to, subject, html, attachments }),
+      body: JSON.stringify({ from, to, subject, html, ...(text ? { text } : {}), ...(replyTo ? { reply_to: replyTo } : {}), attachments }),
     });
 
     if (!res.ok) {

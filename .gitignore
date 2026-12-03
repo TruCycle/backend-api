@@ -26,3 +26,6 @@ lerna-debug.log*
 # Design-critique screenshots are large; they are shared via Drive, not git.
 doc/design-critique/*
 !doc/design-critique/*.md
+
+# Credential-notice ledger (user ids already emailed); local to the operator.
+credentials-notice-sent.txt
