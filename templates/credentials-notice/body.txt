@@ -1,0 +1,16 @@
+Hi,
+
+We made some security improvements to TruCycle. As a precaution, we signed everyone out and removed all saved passwords.
+
+What you need to do
+
+- You sign in with Google: nothing. Sign in as usual.
+- You sign in with email and password: go to trucycle.co.uk, choose Forgot password ({{resetUrl}}), and set a new password. It takes about a minute.
+
+We have found no sign that anyone misused your account. We never send passwords by email, and we will never ask you for yours.
+
+Questions? Reply to this email or write to help@trucycle.co.uk.
+
+Thank you,
+Ade
+Founder, TruCycle
