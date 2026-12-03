@@ -28,6 +28,7 @@ const reviewedTests = [
   'src/modules/notifications/email.service.spec.ts',
   'src/modules/health/readiness.spec.ts',
   'src/modules/qr/qr-scan.dto.spec.ts',
+  'src/common/security/http-exposure.spec.ts',
   'src/modules/auth/activation-recovery.spec.ts',
   'src/modules/found-items/found-items-identity-privacy.spec.ts',
   'src/modules/found-items/found-items-lifecycle.spec.ts',
@@ -46,6 +47,8 @@ const reviewedTests = [
   'src/modules/items/co2-estimation.service.spec.ts',
   'src/modules/rewards/rewards.service.spec.ts',
   'src/modules/messages/messages-identity-privacy.spec.ts',
+  'src/modules/reviews/reviews-integrity.spec.ts',
+  'src/scripts/reset-credentials.spec.ts',
   'test/jwt-auth.guard.spec.ts',
 ];
 

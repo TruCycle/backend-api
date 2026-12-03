@@ -1,4 +1,4 @@
-import { UnauthorizedException } from '@nestjs/common';
+import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { PATH_METADATA } from '@nestjs/common/constants';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
@@ -184,6 +184,17 @@ describe('AuthService', () => {
     expect(res.tokens.refreshToken).toBe('jwt-token');
   });
 
+  it('loads the hidden password hash explicitly when logging in', async () => {
+    const hash = await password.hash('Password123!');
+    userRepo.findOne.mockImplementation(async ({ where }: any) =>
+      where?.email ? { id: 'u1', email: 'a@b.com', passwordHash: hash, status: UserStatus.ACTIVE } : { id: 'u1', email: 'a@b.com', status: UserStatus.ACTIVE });
+    userRoleRepo.find = jest.fn().mockResolvedValue([{ role: { code: RoleCode.CUSTOMER } }]);
+    await service.login('a@b.com', 'Password123!');
+    expect(userRepo.findOne).toHaveBeenCalledWith(expect.objectContaining({
+      where: { email: 'a@b.com' }, select: expect.objectContaining({ passwordHash: true }),
+    }));
+  });
+
   it('rejects invalid credentials', async () => {
     userRepo.findOne.mockResolvedValue({ id: 'u1', email: 'a@b.com', passwordHash: 'nope', status: UserStatus.ACTIVE });
     await expect(service.login('a@b.com', 'wrong')).rejects.toThrow('Invalid credentials');
@@ -284,5 +295,32 @@ describe('AuthService', () => {
     expect(sessions.refresh).toHaveBeenCalledWith('refresh-token');
     expect(res.tokens.accessToken).toBe('new-access-token');
     expect(res.tokens.refreshToken).toBe('new-refresh-token');
+  });
+
+  describe('partner self-signup (closed unless PARTNER_SELF_SIGNUP_ENABLED=true)', () => {
+    const shop = { name: 'Corner Shop', address_line: '1 High St', postcode: 'E1 6AN' } as any;
+    const previous = process.env.PARTNER_SELF_SIGNUP_ENABLED;
+    afterEach(() => {
+      if (previous === undefined) delete process.env.PARTNER_SELF_SIGNUP_ENABLED;
+      else process.env.PARTNER_SELF_SIGNUP_ENABLED = previous;
+    });
+
+    it('rejects registering as a partner with 403 and creates nothing', async () => {
+      delete process.env.PARTNER_SELF_SIGNUP_ENABLED;
+      await expect(service.register('p@b.com', 'Password123!', RoleCode.PARTNER, undefined, undefined, shop)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(userRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('rejects registering with shop details and no role (implicit partner) with 403', async () => {
+      delete process.env.PARTNER_SELF_SIGNUP_ENABLED;
+      await expect(service.register('p@b.com', 'Password123!', undefined, undefined, undefined, shop)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(userRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('rejects upgrading an account to partner with 403', async () => {
+      delete process.env.PARTNER_SELF_SIGNUP_ENABLED;
+      await expect(service.upgradeToPartner({ sub: 'u1' }, shop)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(userRoleRepo.save).not.toHaveBeenCalled();
+    });
   });
 });
