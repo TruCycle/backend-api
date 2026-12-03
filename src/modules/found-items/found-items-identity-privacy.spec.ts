@@ -127,9 +127,10 @@ describe.each(['real names', 'email fallback'])('Found-item identity privacy wit
     expect(result.items[0].poster).toEqual({
       id: poster.id, name: 'Community member', avatarUrl: poster.profileImageUrl,
     });
+    // My Posts shows the outward postcode area only (release 2, D4).
     expect(result.items[0].location).toEqual(method === 'listMine' ? {
-      latitude: item.latitude, longitude: item.longitude, address: item.address,
-      neighborhood: item.neighborhood, postcode: item.postcode, approximateDistance: null, precision: 'exact',
+      latitude: null, longitude: null, address: null,
+      neighborhood: null, postcode: 'E16', approximateDistance: null, precision: 'approximate',
     } : { latitude: 51.51, longitude: 0.07, address: null, neighborhood: null,
       postcode: 'E16', approximateDistance: null, precision: 'approximate' });
     assertNoPrivateIdentity(result);

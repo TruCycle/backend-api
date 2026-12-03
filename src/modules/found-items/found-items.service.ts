@@ -9,7 +9,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, LessThanOrEqual, MoreThan, Not, Repository } from 'typeorm';
 
 import { normalizePostcode, resolveOutwardPostcode } from '../../common/utils/postcode';
-import { projectFoundItemLocation, publicLocationPoint, validLocationPoint } from '../../common/utils/public-location';
+import { projectFoundItemAreaLocation, projectFoundItemLocation, publicLocationPoint, validLocationPoint } from '../../common/utils/public-location';
 import { safeFailure } from '../../common/utils/safe-log';
 import { GamificationService } from '../gamification/gamification.service';
 import { ItemGeocodingService } from '../items/item-geocoding.service';
@@ -238,7 +238,7 @@ export class FoundItemsService {
     const pagedItems = items.slice((page - 1) * limit, page * limit);
 
     return {
-      items: pagedItems.map((item) => this.mapFoundItem(item, claimCounts.get(item.id) ?? 0, null, userId)),
+      items: pagedItems.map((item) => this.mapFoundItem(item, claimCounts.get(item.id) ?? 0, null, userId, { areaOnly: true })),
       pagination: {
         page,
         limit,
@@ -281,7 +281,7 @@ export class FoundItemsService {
       this.logger.warn(safeFailure('found-item.post.activity', error));
     }
 
-    return { item: this.mapFoundItem(saved, 0, null, userId) };
+    return { item: this.mapFoundItem(saved, 0, null, userId, { areaOnly: true }) };
   }
 
   async updateStatus(userId: string, foundItemId: string, dto: UpdateFoundItemStatusDto): Promise<{ item: ReturnType<FoundItemsService['mapFoundItem']> }> {
@@ -936,8 +936,11 @@ export class FoundItemsService {
     claimCount: number,
     origin: { latitude: number; longitude: number } | null,
     viewerId?: string,
+    options: { areaOnly?: boolean } = {},
   ) {
-    const location = projectFoundItemLocation(item, viewerId !== undefined && viewerId === item.posterId);
+    const location = options.areaOnly
+      ? projectFoundItemAreaLocation(item)
+      : projectFoundItemLocation(item, viewerId !== undefined && viewerId === item.posterId);
     // Public list membership and ordering always use the public point, including
     // when the current viewer happens to own an entry in that public feed.
     const publicPoint = publicLocationPoint(item.latitude, item.longitude);

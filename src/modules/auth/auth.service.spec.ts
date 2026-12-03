@@ -1,4 +1,5 @@
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import { PATH_METADATA } from '@nestjs/common/constants';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
@@ -11,6 +12,7 @@ import { User, UserStatus } from '../users/user.entity';
 import { Shop } from '../shops/shop.entity';
 import { KycProfile } from '../users/kyc-profile.entity';
 
+import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { AuthSessionsService } from './auth-sessions.service';
 import { ItemGeocodingService } from '../items/item-geocoding.service';
@@ -113,6 +115,30 @@ describe('AuthService', () => {
     expect(attempts.map(attempt => attempt.status).sort()).toEqual(['fulfilled', 'rejected']);
     expect(row.resetOtpHash).toBeNull();
     expect(userRepo.findOne).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_write' } }));
+  });
+
+  describe('one-step password reset (D3)', () => {
+    it.each([
+      ['a wrong code', '654321', 60_000],
+      ['an expired code', '123456', -1_000],
+    ])('rejects %s with 401 and leaves the password unchanged', async (_case, otp, expiresInMs) => {
+      userRepo.findOne.mockResolvedValue({
+        id: 'u1', email: 'a@b.com', status: UserStatus.ACTIVE, passwordHash: 'old-hash',
+        resetOtpHash: await password.hash('123456'), resetOtpExpiresAt: new Date(Date.now() + expiresInMs),
+      });
+      const attempt = service.resetPassword('a@b.com', otp, 'NewPassword123!');
+      await expect(attempt).rejects.toBeInstanceOf(UnauthorizedException);
+      await expect(attempt).rejects.toMatchObject({ status: 401 });
+      expect(userRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('exposes no standalone code-check route: the code is only checked by reset-password', () => {
+      const routes = Object.getOwnPropertyNames(AuthController.prototype)
+        .map((name) => Reflect.getMetadata(PATH_METADATA, (AuthController.prototype as unknown as Record<string, unknown>)[name] as object))
+        .filter((path): path is string => typeof path === 'string');
+      expect(routes).toContain('reset-password');
+      expect(routes.filter((path) => /otp|code|check|verify-reset|reset-verify/i.test(path))).toEqual([]);
+    });
   });
 
   it('fails to register duplicate email and suggests upgrade', async () => {

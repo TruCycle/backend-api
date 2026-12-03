@@ -105,7 +105,7 @@ export class AuthService {
       throw error;
     }
     const verificationDelivery = created.queued ? { status: 'queued' as const } : await this.sendVerificationEmail(created.user);
-    await this.sendWelcomeEmail(created.user);
+    // The welcome email is sent after the address is verified (see verifyUser), not here.
     return { user: await this.findUserWithRoles(created.user.id), shop: created.shop ? this.viewShop(created.shop) : undefined, verificationDelivery };
   }
 
@@ -173,7 +173,7 @@ export class AuthService {
       throw new UnauthorizedException('Invalid or expired token');
     }
     const uid = payload.sub;
-    return this.users.manager.transaction(async manager => {
+    const outcome = await this.users.manager.transaction(async manager => {
       const users = manager.getRepository(User);
       const user = await users.findOne({ where: { id: uid }, loadEagerRelations: false, lock: { mode: 'pessimistic_write' } });
       // Recheck after the row lock. No provider work inside this transaction.
@@ -184,14 +184,18 @@ export class AuthService {
       if (![UserStatus.PENDING, UserStatus.ACTIVE].includes(user.status)) {
         throw new BadRequestException('Account not eligible for verification');
       }
-      if (user.status === UserStatus.PENDING) {
+      const activated = user.status === UserStatus.PENDING;
+      if (activated) {
         user.status = UserStatus.ACTIVE;
         await users.save(user);
       }
       await this.authEmailOutbox?.discard(manager, user.id, 'verification');
-      // Verification cannot mint sessions or replace a signed-in account.
-      return { verified: true as const };
+      return { activated, user };
     });
+    // Welcome only on the first activation, after it has committed. Repeated links send nothing.
+    if (outcome.activated) await this.sendWelcomeEmail(outcome.user);
+    // Verification cannot mint sessions or replace a signed-in account.
+    return { verified: true as const };
   }
 
   private googleClient?: OAuth2Client;

@@ -434,6 +434,7 @@ export class ItemsService {
       return {
         id: item.id,
         title: typeof item.title === 'string' ? item.title.trim() : '',
+        description: this.descriptionForOutput(item.description),
         status: item.status,
         condition: item.condition,
         category: item.category,
@@ -598,6 +599,10 @@ export class ItemsService {
   }
 
 
+  private descriptionForOutput(value: unknown): string | null {
+    return typeof value === 'string' && value.trim() ? value.trim() : null;
+  }
+
   async getUserImpactMetrics(userId: string) {
     const normalizedUserId = typeof userId === 'string' ? userId.trim() : '';
     if (!normalizedUserId) {
@@ -646,6 +651,14 @@ export class ItemsService {
 
     const monthlyCo2Raw = monthlyRaw?.monthly_co2 == null ? null : this.coerceNumber(monthlyRaw.monthly_co2);
 
+    // Account-wide: every completed claim where this user was the collector or the donor.
+    const completedExchanges = await this.claims
+      .createQueryBuilder('claim')
+      .leftJoin('claim.item', 'item')
+      .where('claim.status = :completedStatus', { completedStatus: ClaimStatus.COMPLETE })
+      .andWhere('(claim.collector_id = :userId OR item.donor_id = :userId)', { userId: normalizedUserId })
+      .getCount();
+
     const goalKg = this.monthlyCo2GoalKg;
     const totalCo2SavedKg = totalCo2Raw === null ? null : this.roundMetric(totalCo2Raw);
     const monthlyAchievedKg = monthlyCo2Raw === null ? null : this.roundMetric(monthlyCo2Raw);
@@ -659,6 +672,7 @@ export class ItemsService {
       total_co2_saved_kg: totalCo2SavedKg,
       items_exchanged: itemsExchanged,
       items_donated: itemsDonated,
+      completed_exchanges: Math.max(0, Math.trunc(this.coerceNumber(completedExchanges))),
       monthly_goal: {
         target_kg: targetKg,
         achieved_kg: monthlyAchievedKg,
@@ -962,10 +976,7 @@ export class ItemsService {
     return {
       id: item.id,
       title: typeof item.title === 'string' ? item.title.trim() : item.title,
-      description:
-        typeof item.description === 'string' && item.description.trim()
-          ? item.description.trim()
-          : null,
+      description: this.descriptionForOutput(item.description),
       status: item.status,
       condition: item.condition,
       category: item.category,
@@ -1197,6 +1208,7 @@ export class ItemsService {
     const qb = this.items.createQueryBuilder('item')
       .select('item.id', 'id')
       .addSelect('item.title', 'title')
+      .addSelect('item.description', 'description')
       .addSelect('item.status', 'status')
       .addSelect('item.condition', 'condition')
       .addSelect('item.category', 'category')
@@ -1359,6 +1371,7 @@ export class ItemsService {
       return {
         id: row.id,
         title,
+        description: this.descriptionForOutput(row.description),
         status: row.status,
         condition: row.condition,
         category: row.category,
