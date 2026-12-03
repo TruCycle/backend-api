@@ -19,6 +19,8 @@ interface SendEmailParams {
   text?: string;
   // Optional Reply-To address.
   replyTo?: string;
+  // Resend only: a repeat of the same key within 24 hours is not delivered again.
+  idempotencyKey?: string;
   classifyTransientRejections?: boolean;
 }
 
@@ -186,7 +188,7 @@ export class EmailService implements OnModuleInit {
   private async sendViaResend(
     apiKey: string,
     from: string,
-    { to, subject, html, text, replyTo, classifyTransientRejections }: SendEmailParams,
+    { to, subject, html, text, replyTo, idempotencyKey, classifyTransientRejections }: SendEmailParams,
     attachments: EmailAttachment[],
     signal: AbortSignal,
   ): Promise<EmailDeliveryOutcome> {
@@ -196,6 +198,7 @@ export class EmailService implements OnModuleInit {
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
+        ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
       },
       body: JSON.stringify({ from, to, subject, html, ...(text ? { text } : {}), ...(replyTo ? { reply_to: replyTo } : {}), attachments }),
     });

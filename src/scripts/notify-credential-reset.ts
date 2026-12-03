@@ -19,9 +19,12 @@
  *
  * Sending goes through EmailService with Resend only: the script refuses to send
  * if BREVO_API_KEY is set, or if RESEND_API_KEY or MAIL_FROM is missing. Sends
- * are spaced 600 ms apart (under Resend's default rate limit). A provider error
- * (rate limit or 5xx) is retried twice with backoff; a rejection or a timeout is
- * not, and is left for the next run. The run stops after 5 failures in a row.
+ * are spaced 600 ms apart (under Resend's default rate limit). Each send carries
+ * the Resend Idempotency-Key credentials-notice/<user id>, so a retry or a rerun
+ * within 24 hours is not delivered twice. A rate limit, 5xx or network error is
+ * retried twice with backoff; a rejection or a timeout is left for the next run.
+ * The run stops after 5 failures in a row. Only one --apply runs at a time (a
+ * .lock file next to the ledger).
  *
  * Resumable: each accepted send appends the user's id to a local ledger file
  * (default credentials-notice-sent.txt, gitignored). Later runs skip those users,
@@ -85,6 +88,7 @@ export interface NoticeEmail {
   html: string;
   text: string;
   replyTo: string;
+  idempotencyKey?: string;
 }
 
 export interface NoticeDependencies {
@@ -206,9 +210,17 @@ async function loadRecipients(manager: EntityManager) {
     order: { createdAt: 'ASC', id: 'ASC' },
     loadEagerRelations: false,
   })) as Recipient[];
-  const recipients = rows.filter((row) => typeof row.email === 'string' && SIMPLE_EMAIL.test(row.email.trim()));
+  const withEmail = rows.filter((row) => typeof row.email === 'string' && SIMPLE_EMAIL.test(row.email.trim()));
+  // Older rows may differ from a newer one only in letter case: one copy per address.
+  const seen = new Set<string>();
+  const recipients = withEmail.filter((row) => {
+    const address = row.email.trim().toLowerCase();
+    if (seen.has(address)) return false;
+    seen.add(address);
+    return true;
+  });
   const excludedByStatus = await users.count({ where: { status: In([UserStatus.SUSPENDED, UserStatus.DELETED]) }, loadEagerRelations: false });
-  return { recipients, notEmailed: excludedByStatus + (rows.length - recipients.length) };
+  return { recipients, duplicates: withEmail.length - recipients.length, notEmailed: excludedByStatus + (rows.length - withEmail.length) };
 }
 
 async function sendWithRetry(deps: NoticeDependencies, email: NoticeEmail): Promise<EmailDeliveryOutcome['status']> {
@@ -224,7 +236,7 @@ export async function runCredentialNotice(argv: readonly string[], deps: NoticeD
   if (options.testTo !== undefined) throw new NoticeError('--test-to is handled by the command line, not the batch run.');
   const { log, template, ledger } = deps;
 
-  const { recipients, notEmailed } = await loadRecipients(deps.manager);
+  const { recipients, duplicates, notEmailed } = await loadRecipients(deps.manager);
   const pending = recipients.filter((user) => !ledger.has(user.id));
   const active = recipients.filter((user) => user.status === UserStatus.ACTIVE);
 
@@ -235,6 +247,7 @@ export async function runCredentialNotice(argv: readonly string[], deps: NoticeD
     log(`    Google sign-in (active, Google account linked): ${active.filter((user) => user.googleId).length}`);
     log(`    Pending email verification: ${recipients.length - active.length}`);
     log(`  Not emailed (suspended, deleted or no email address): ${notEmailed}`);
+    if (duplicates) log(`  Duplicate addresses skipped (same email, different case): ${duplicates}`);
     log(`  Already sent (in the ledger): ${recipients.length - pending.length}`);
     log(`  Still to send: ${pending.length}`);
     log(template.isPlaceholder
@@ -259,7 +272,7 @@ export async function runCredentialNotice(argv: readonly string[], deps: NoticeD
 
   for (const [index, user] of batch.entries()) {
     if (index > 0) await deps.sleep(SEND_INTERVAL_MS);
-    const status = await sendWithRetry(deps, { to: user.email.trim(), ...renderNotice(template, user) });
+    const status = await sendWithRetry(deps, { to: user.email.trim(), ...renderNotice(template, user), idempotencyKey: `credentials-notice/${user.id}` });
     if (status === 'accepted') {
       try {
         await ledger.record(user.id);
@@ -284,7 +297,7 @@ export async function runCredentialNotice(argv: readonly string[], deps: NoticeD
 
   const failed = failures.rejected + failures.failed + failures.timeout;
   log(`Sent: ${sent}. Failed: ${failed} (rejected ${failures.rejected}, provider errors ${failures.failed}, timeouts ${failures.timeout}). Still to send: ${pending.length - sent}.`);
-  if (failed) log('Run the same command again to retry the failures; users already sent are skipped. A timeout may have been delivered, so a retry can send that user a second copy.');
+  if (failed) log('Run the same command again to retry the failures; users already sent are skipped. Within 24 hours, Resend does not deliver a repeat of a send it already accepted.');
   return { apply: true, sent, failed, stoppedEarly };
 }
 
@@ -314,6 +327,8 @@ export interface NoticeCliDependencies {
   connect(): Promise<{ manager: EntityManager; close(): Promise<void> }>;
   loadTemplate(): Promise<NoticeTemplate>;
   openLedger(file: string): Promise<NoticeLedger>;
+  /** Takes the single-run lock; returns its release. Throws if another run holds it. */
+  lock(ledgerFile: string): Promise<() => Promise<void>>;
   send(email: NoticeEmail): Promise<EmailDeliveryOutcome>;
   sleep(ms: number): Promise<void>;
   log(line: string): void;
@@ -346,7 +361,13 @@ export async function runCredentialNoticeCli(argv: readonly string[], deps: Noti
       return 1;
     }
     deps.log('Email provider: Resend (ready to send).');
-    const { status } = await deps.send({ to: options.testTo, ...renderNotice(template, { firstName: null }) });
+    let status: EmailDeliveryOutcome['status'];
+    try {
+      ({ status } = await deps.send({ to: options.testTo, ...renderNotice(template, { firstName: null }) }));
+    } catch (error) {
+      deps.error(`Test notice: not sent (${describeCause(error)}). Check the Resend dashboard logs.`);
+      return 1;
+    }
     if (status === 'accepted') {
       deps.log(`Test notice: accepted by the provider.${template.isPlaceholder ? ' (It still has the PLACEHOLDER text.)' : ''}`);
       return 0;
@@ -368,23 +389,45 @@ export async function runCredentialNoticeCli(argv: readonly string[], deps: Noti
     deps.log('Email provider: Resend (ready to send).');
   }
 
-  let connection;
-  try {
-    connection = await deps.connect();
-  } catch (error) {
-    deps.error(`Could not connect to the database (${describeCause(error)}). Nothing was sent.`);
-    return 1;
+  const ledgerFile = options.ledgerPath ?? DEFAULT_LEDGER;
+  let release: (() => Promise<void>) | undefined;
+  if (options.apply) {
+    try {
+      release = await deps.lock(ledgerFile);
+    } catch {
+      deps.error(`Another run is in progress (${ledgerFile}.lock exists). Nothing was sent. If no other run is going, delete the .lock file and retry.`);
+      return 1;
+    }
   }
   try {
-    const ledger = await deps.openLedger(options.ledgerPath ?? DEFAULT_LEDGER);
-    const result = await runCredentialNotice(argv, { manager: connection.manager, template, ledger, send: deps.send, sleep: deps.sleep, log: deps.log });
-    return result.failed || result.stoppedEarly ? 1 : 0;
-  } catch (error) {
-    deps.error(`Notice run failed: ${describeCause(error)}`);
-    return 1;
+    let connection;
+    try {
+      connection = await deps.connect();
+    } catch (error) {
+      deps.error(`Could not connect to the database (${describeCause(error)}). Nothing was sent.`);
+      return 1;
+    }
+    try {
+      const ledger = await deps.openLedger(ledgerFile);
+      const result = await runCredentialNotice(argv, { manager: connection.manager, template, ledger, send: deps.send, sleep: deps.sleep, log: deps.log });
+      return result.failed || result.stoppedEarly ? 1 : 0;
+    } catch (error) {
+      deps.error(`Notice run failed: ${describeCause(error)}`);
+      return 1;
+    } finally {
+      await connection.close().catch(() => deps.error('Could not close the database connection cleanly.'));
+    }
   } finally {
-    await connection.close().catch(() => deps.error('Could not close the database connection cleanly.'));
+    await release?.().catch(() => deps.error(`Could not remove ${ledgerFile}.lock; delete it before the next run.`));
   }
+}
+
+/** Single-run lock: a .lock file created exclusively next to the ledger. */
+export async function fileLock(ledgerFile: string): Promise<() => Promise<void>> {
+  const lockFile = `${ledgerFile}.lock`;
+  const handle = await fs.open(lockFile, 'wx');
+  await handle.close();
+  return () => fs.rm(lockFile, { force: true });
 }
 
 async function main(): Promise<number> {
@@ -426,6 +469,7 @@ async function main(): Promise<number> {
     },
     loadTemplate: () => loadNoticeTemplate(path.resolve(process.cwd(), DEFAULT_TEMPLATE_DIR)),
     openLedger: (file) => fileLedger(path.resolve(process.cwd(), file)),
+    lock: (file) => fileLock(path.resolve(process.cwd(), file)),
     send: (message) => email.sendEmail(message),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     log: (line) => console.log(line),

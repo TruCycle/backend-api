@@ -101,21 +101,24 @@ Set the output as `JWT_SECRET` on the Railway backend service and redeploy. Do n
 
 Script: `src/scripts/notify-credential-reset.ts` (`npm run credentials:notify`). Text: `templates/credentials-notice/` (subject, plain text and HTML), as approved by Ade on 3 Dec 2026. Links go to `https://trucycle.co.uk/reset-password` (the "Forgot password" page); replies go to `help@trucycle.co.uk`; the sender is `MAIL_FROM`.
 
-Run it from the same checkout, after the reset and the `JWT_SECRET` rotation:
+Run it from the same checkout, after the reset and the `JWT_SECRET` rotation. The commands call the script directly, without `npm run … --`, because PowerShell's npm shim can swallow `--`; they work the same in bash:
 
 ```bash
-railway run npm run credentials:notify
-railway run npm run credentials:notify -- --test-to=<an address you own> --confirm=send-reset-notice
-railway run npm run credentials:notify -- --apply --confirm=send-reset-notice
+railway run npx ts-node -r tsconfig-paths/register ./src/scripts/notify-credential-reset.ts
+railway run npx ts-node -r tsconfig-paths/register ./src/scripts/notify-credential-reset.ts --test-to=<an address you own> --confirm=send-reset-notice
+railway run npx ts-node -r tsconfig-paths/register ./src/scripts/notify-credential-reset.ts --apply --confirm=send-reset-notice
 ```
 
-- No flags: dry run. Counts of users with an email (active or pending), split into email sign-in, Google sign-in and pending verification; how many are already sent and how many are left. Sends nothing.
+If a sending command prints `DRY RUN` instead of `Sending to …`, the flags did not arrive: nothing was sent.
+
+- No flags: dry run. Counts of users with an email (active or pending), split into email sign-in, Google sign-in and pending verification; duplicates by letter case; how many are already sent and how many are left. Sends nothing.
 - `--test-to=<address>`: sends one copy to that address only. No database needed. Use it to check the email in a real inbox first.
 - `--apply`: sends to everyone not yet sent. Needs `--confirm=send-reset-notice`. `--limit=N` caps one run (for a daily sending quota).
 - Resend only: it refuses to send if `BREVO_API_KEY` is set, or `RESEND_API_KEY` or `MAIL_FROM` is missing.
-- Throttled to one send every 600 ms. A rate limit or 5xx is retried twice with backoff; a rejection or timeout is left for the next run. It stops after 5 failures in a row.
-- Resumable: each accepted send adds the user id to `credentials-notice-sent.txt` in the current folder (gitignored). Run the same command again to send to the rest; already-sent users are skipped. Keep the file until the notice is finished, then delete it.
-- Suspended and deleted users are not emailed. Output is counts only.
+- Throttled to one send every 600 ms. Each send carries the Resend `Idempotency-Key` `credentials-notice/<user id>`, so Resend does not deliver a repeat within 24 hours. A rate limit, 5xx or network error is retried twice with backoff; a rejection or timeout is left for the next run. It stops after 5 failures in a row.
+- Resumable: each accepted send adds the user id to `credentials-notice-sent.txt` in the current folder (gitignored). Run the same command again to send to the rest; already-sent users are skipped. Finish within 24 hours so the idempotency keys still cover any send that was accepted but not recorded. Keep the file until the notice is finished, then delete it.
+- One run at a time: `--apply` holds `credentials-notice-sent.txt.lock` and refuses to start if it exists. If a run was killed, delete the `.lock` file before the next one.
+- One copy per address: two accounts whose emails differ only in letter case get one email. Suspended and deleted users are not emailed. Output is counts only.
 
 ## Rollback
 

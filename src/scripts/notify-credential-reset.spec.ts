@@ -11,6 +11,7 @@ import {
   REPLY_TO,
   RESET_URL,
   fileLedger,
+  fileLock,
   loadNoticeTemplate,
   parseNoticeArgs,
   renderNotice,
@@ -98,7 +99,7 @@ function run(argv: string[], options: { ledger?: ReturnType<typeof memoryLedger>
   const lines: string[] = [];
   const sleeps: number[] = [];
   const queue = Array.isArray(options.outcomes) ? [...options.outcomes] : null;
-  const send = jest.fn(async (params: { to: string; subject: string; html: string; text: string; replyTo: string }) => {
+  const send = jest.fn(async (params: { to: string; subject: string; html: string; text: string; replyTo: string; idempotencyKey: string }) => {
     if (typeof options.outcomes === 'function') return options.outcomes(params.to);
     return queue?.shift() ?? { status: 'accepted' as const };
   });
@@ -163,6 +164,8 @@ describe('Credential reset notice operator script', () => {
     await expect(apply.result).resolves.toMatchObject({ apply: true, sent: 4, failed: 0 });
     expect(apply.send.mock.calls.map(([params]) => params.to)).toEqual(['ann@example.test', 'bob@example.test', 'cat@example.test', 'dan@example.test']);
     expect(apply.ledger.recorded).toEqual(['u-email', 'u-google', 'u-pending', 'u-script']);
+    // Resend drops a repeat of the same key for 24 hours, so a retry or rerun cannot deliver twice.
+    expect(apply.send.mock.calls.map(([params]) => params.idempotencyKey)).toEqual(['credentials-notice/u-email', 'credentials-notice/u-google', 'credentials-notice/u-pending', 'credentials-notice/u-script']);
     for (const [params] of apply.send.mock.calls) {
       expect(params.subject).toBe(TEMPLATE.subject);
       expect(params.replyTo).toBe('help@trucycle.co.uk');
@@ -213,6 +216,20 @@ describe('Credential reset notice operator script', () => {
     expect(apply.output()).toContain('Sent: 1. Failed: 3 (rejected 1, provider errors 1, timeouts 1). Still to send: 3.');
     expect(apply.output()).toContain('Run the same command again to retry the failures');
     expectNoPrivateValues(apply.output());
+  });
+
+  it('sends one copy per address when two accounts share an email in different case', async () => {
+    const rows = [
+      ...USERS,
+      { id: 'u-upper', email: ' ANN@Example.test ', firstName: 'Ann', status: UserStatus.PENDING, googleId: null, createdAt: new Date('2026-02-01') },
+    ];
+    const dry = run([], { rows });
+    await dry.result;
+    expect(dry.output()).toContain('  Users with an email (active or pending): 4');
+    expect(dry.output()).toContain('  Duplicate addresses skipped (same email, different case): 1');
+    const apply = run(['--apply', CONFIRM], { rows });
+    await expect(apply.result).resolves.toMatchObject({ sent: 4 });
+    expect(apply.send.mock.calls.map(([params]) => params.to.toLowerCase())).toEqual(['ann@example.test', 'bob@example.test', 'cat@example.test', 'dan@example.test']);
   });
 
   it('stops after 5 failures in a row instead of working through the whole list', async () => {
@@ -311,6 +328,15 @@ describe('Credential reset notice operator script', () => {
       expect(notice.html).not.toMatch(/\{\{|Ann/);
     });
 
+    it('the file lock refuses a second holder until released', async () => {
+      const ledgerFile = path.join(dir, 'sent.txt');
+      const release = await fileLock(ledgerFile);
+      await expect(fileLock(ledgerFile)).rejects.toMatchObject({ code: 'EEXIST' });
+      await release();
+      const again = await fileLock(ledgerFile);
+      await again();
+    });
+
     it('the file ledger keeps one id per line and survives a restart', async () => {
       const file = path.join(dir, 'sent.txt');
       const first = await fileLedger(file);
@@ -324,7 +350,7 @@ describe('Credential reset notice operator script', () => {
   });
 
   describe('command line', () => {
-    function cli(argv: string[], env: Record<string, string | undefined> = RESEND_ENV, options: { connectError?: Error } = {}) {
+    function cli(argv: string[], env: Record<string, string | undefined> = RESEND_ENV, options: { connectError?: Error; locked?: boolean; sendError?: Error } = {}) {
       const db = fakeDatabase();
       const lines: string[] = [];
       const errors: string[] = [];
@@ -333,8 +359,17 @@ describe('Credential reset notice operator script', () => {
         if (options.connectError) throw options.connectError;
         return { manager: db.manager as never, close };
       });
-      const send = jest.fn(async () => ({ status: 'accepted' as const }));
+      const send = jest.fn(async () => {
+        if (options.sendError) throw options.sendError;
+        return { status: 'accepted' as const };
+      });
+      const release = jest.fn(async () => undefined);
+      const lock = jest.fn(async () => {
+        if (options.locked) throw Object.assign(new Error('EEXIST'), { code: 'EEXIST' });
+        return release;
+      });
       const exitCode = runCredentialNoticeCli(argv, {
+        lock,
         env,
         connect,
         loadTemplate: async () => TEMPLATE,
@@ -344,8 +379,29 @@ describe('Credential reset notice operator script', () => {
         log: (line) => lines.push(line),
         error: (line) => errors.push(line),
       });
-      return { exitCode, lines, errors, connect, close, send, output: () => [...lines, ...errors].join('\n') };
+      return { exitCode, lines, errors, connect, close, send, lock, release, output: () => [...lines, ...errors].join('\n') };
     }
+
+    it('refuses a second --apply while another run holds the lock, and releases its own lock when done', async () => {
+      const blocked = cli(['--apply', CONFIRM], RESEND_ENV, { locked: true });
+      await expect(blocked.exitCode).resolves.toBe(1);
+      expect(blocked.send).not.toHaveBeenCalled();
+      expect(blocked.output()).toMatch(/Another run is in progress/);
+      const apply = cli(['--apply', CONFIRM]);
+      await expect(apply.exitCode).resolves.toBe(0);
+      expect(apply.send).toHaveBeenCalledTimes(4);
+      expect(apply.release).toHaveBeenCalledTimes(1);
+      const dry = cli([]);
+      await dry.exitCode;
+      expect(dry.lock).not.toHaveBeenCalled();
+    });
+
+    it('reports a test send that throws as a failed send, not as "nothing was sent before sending"', async () => {
+      const test = cli(['--test-to=ops@example.test', CONFIRM], RESEND_ENV, { sendError: new Error('socket hang up ops@example.test') });
+      await expect(test.exitCode).resolves.toBe(1);
+      expect(test.output()).toContain('Test notice: not sent (Error).');
+      expect(test.output()).not.toContain('ops@example.test');
+    });
 
     it('prints the target database and the email provider check first, then closes the connection', async () => {
       const dry = cli([]);

@@ -72,4 +72,15 @@ describe('EmailService provider outcomes', () => {
     expect(body).not.toHaveProperty('text');
     expect(body).not.toHaveProperty('reply_to');
   });
+
+  it('sends an idempotency key to Resend so a retried send is delivered once', async () => {
+    process.env = { ...originalEnvironment, RESEND_API_KEY: 'fixture' };
+    delete process.env.BREVO_API_KEY;
+    provider.mockResolvedValueOnce(new Response(null, { status: 200 }));
+    await new EmailService().sendEmail({ ...params, idempotencyKey: 'notice/u-1' });
+    expect(provider.mock.calls[0][1].headers).toMatchObject({ 'Idempotency-Key': 'notice/u-1' });
+    provider.mockResolvedValueOnce(new Response(null, { status: 200 }));
+    await new EmailService().sendEmail(params);
+    expect(provider.mock.calls[1][1].headers).not.toHaveProperty('Idempotency-Key');
+  });
 });
