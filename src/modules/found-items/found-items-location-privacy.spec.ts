@@ -75,14 +75,19 @@ describe('Found-item audience-aware location privacy', () => {
     const result = await service.getById('claimant-id', item.id);
     expect(result.item.location).toEqual(publicLocation); expect(result.claims).toEqual([]); assertPublic(result);
   });
-  it.each(['detail', 'mine', 'create', 'status'])('preserves private owner location in %s', async (path) => {
+  it.each(['detail', 'status'])('preserves private owner location in %s', async (path) => {
     const result = path === 'detail' ? (await service.getById(owner.id, item.id)).item
-      : path === 'mine' ? (await service.listMine(owner.id, {})).items[0]
-        : path === 'status' ? (await service.updateStatus(owner.id, item.id, { status: FoundItemStatus.EXPIRED })).item
-          : (await service.create(owner.id, { title: item.title, description: item.description, category: 'furniture',
-            images: [], location: { latitude: item.latitude!, longitude: item.longitude!, postcode: item.postcode, address: item.address! } })).item;
+      : (await service.updateStatus(owner.id, item.id, { status: FoundItemStatus.EXPIRED })).item;
     expect(result.location).toMatchObject({ latitude: item.latitude, longitude: item.longitude, postcode: item.postcode,
       address: item.address, neighborhood: item.neighborhood, precision: 'exact' });
+  });
+  it.each(['mine', 'create'])('returns the outward postcode area only, no coordinates, street or neighbourhood, in the owner %s response (D4)', async (path) => {
+    const result = path === 'mine' ? (await service.listMine(owner.id, {})).items[0]
+      : (await service.create(owner.id, { title: item.title, description: item.description, category: 'furniture',
+        images: [], location: { latitude: item.latitude!, longitude: item.longitude!, postcode: item.postcode, address: item.address! } })).item;
+    expect(result.location).toEqual({ latitude: null, longitude: null, postcode: 'E16', address: null,
+      neighborhood: null, precision: 'approximate', approximateDistance: null });
+    assertPublic(result);
   });
   it('uses only public centres for feed distance and inclusion, including an owner viewing their feed entry', async () => {
     const second = Object.assign(new FoundItem(), item, { id: 'second-id', latitude: 51.5199, longitude: 0.0799, postcode: 'E15 3AB' });

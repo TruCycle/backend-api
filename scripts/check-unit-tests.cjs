@@ -17,6 +17,7 @@ const reviewedTests = [
   'src/modules/auth/auth-sessions.spec.ts',
   'src/common/security/socket-access.spec.ts',
   'src/common/utils/postcode.spec.ts',
+  'src/modules/users/users-profile-postcode.spec.ts',
   'src/common/utils/safe-log.spec.ts',
   'src/common/utils/operational-log-privacy.spec.ts',
   'src/common/filters/http-exception.filter.spec.ts',
@@ -27,6 +28,7 @@ const reviewedTests = [
   'src/modules/notifications/email.service.spec.ts',
   'src/modules/health/readiness.spec.ts',
   'src/modules/qr/qr-scan.dto.spec.ts',
+  'src/common/security/http-exposure.spec.ts',
   'src/modules/auth/activation-recovery.spec.ts',
   'src/modules/found-items/found-items-identity-privacy.spec.ts',
   'src/modules/found-items/found-items-lifecycle.spec.ts',
@@ -38,6 +40,7 @@ const reviewedTests = [
   'src/modules/items/items-claims-privacy.spec.ts',
   'src/modules/items/items-donor-privacy.spec.ts',
   'src/modules/items/items-collector-name-privacy.spec.ts',
+  'src/modules/items/items-release2.spec.ts',
   'src/modules/claims/claims-completion.spec.ts',
   'src/modules/items/dto/search-items.dto.spec.ts',
   'src/modules/notifications/nearby-item-privacy.spec.ts',
@@ -45,6 +48,9 @@ const reviewedTests = [
   'src/modules/items/co2-estimation.service.spec.ts',
   'src/modules/rewards/rewards.service.spec.ts',
   'src/modules/messages/messages-identity-privacy.spec.ts',
+  'src/modules/items/items-donor-all-claims.spec.ts',
+  'src/modules/reviews/reviews-integrity.spec.ts',
+  'src/scripts/reset-credentials.spec.ts',
   'test/jwt-auth.guard.spec.ts',
 ];
 

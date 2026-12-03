@@ -1,3 +1,5 @@
+import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import { PATH_METADATA } from '@nestjs/common/constants';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
@@ -10,6 +12,7 @@ import { User, UserStatus } from '../users/user.entity';
 import { Shop } from '../shops/shop.entity';
 import { KycProfile } from '../users/kyc-profile.entity';
 
+import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { AuthSessionsService } from './auth-sessions.service';
 import { ItemGeocodingService } from '../items/item-geocoding.service';
@@ -114,6 +117,30 @@ describe('AuthService', () => {
     expect(userRepo.findOne).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_write' } }));
   });
 
+  describe('one-step password reset (D3)', () => {
+    it.each([
+      ['a wrong code', '654321', 60_000],
+      ['an expired code', '123456', -1_000],
+    ])('rejects %s with 401 and leaves the password unchanged', async (_case, otp, expiresInMs) => {
+      userRepo.findOne.mockResolvedValue({
+        id: 'u1', email: 'a@b.com', status: UserStatus.ACTIVE, passwordHash: 'old-hash',
+        resetOtpHash: await password.hash('123456'), resetOtpExpiresAt: new Date(Date.now() + expiresInMs),
+      });
+      const attempt = service.resetPassword('a@b.com', otp, 'NewPassword123!');
+      await expect(attempt).rejects.toBeInstanceOf(UnauthorizedException);
+      await expect(attempt).rejects.toMatchObject({ status: 401 });
+      expect(userRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('exposes no standalone code-check route: the code is only checked by reset-password', () => {
+      const routes = Object.getOwnPropertyNames(AuthController.prototype)
+        .map((name) => Reflect.getMetadata(PATH_METADATA, (AuthController.prototype as unknown as Record<string, unknown>)[name] as object))
+        .filter((path): path is string => typeof path === 'string');
+      expect(routes).toContain('reset-password');
+      expect(routes.filter((path) => /otp|code|check|verify-reset|reset-verify/i.test(path))).toEqual([]);
+    });
+  });
+
   it('fails to register duplicate email and suggests upgrade', async () => {
     userRepo.findOne.mockResolvedValue({ id: 'exists' });
     await expect(service.register('a@b.com', 'Password123!')).rejects.toThrow('Email already registered');
@@ -155,6 +182,17 @@ describe('AuthService', () => {
     const res = await service.login('a@b.com', 'Password123!');
     expect(res.tokens.accessToken).toBe('jwt-token');
     expect(res.tokens.refreshToken).toBe('jwt-token');
+  });
+
+  it('loads the hidden password hash explicitly when logging in', async () => {
+    const hash = await password.hash('Password123!');
+    userRepo.findOne.mockImplementation(async ({ where }: any) =>
+      where?.email ? { id: 'u1', email: 'a@b.com', passwordHash: hash, status: UserStatus.ACTIVE } : { id: 'u1', email: 'a@b.com', status: UserStatus.ACTIVE });
+    userRoleRepo.find = jest.fn().mockResolvedValue([{ role: { code: RoleCode.CUSTOMER } }]);
+    await service.login('a@b.com', 'Password123!');
+    expect(userRepo.findOne).toHaveBeenCalledWith(expect.objectContaining({
+      where: { email: 'a@b.com' }, select: expect.objectContaining({ passwordHash: true }),
+    }));
   });
 
   it('rejects invalid credentials', async () => {
@@ -257,5 +295,32 @@ describe('AuthService', () => {
     expect(sessions.refresh).toHaveBeenCalledWith('refresh-token');
     expect(res.tokens.accessToken).toBe('new-access-token');
     expect(res.tokens.refreshToken).toBe('new-refresh-token');
+  });
+
+  describe('partner self-signup (closed unless PARTNER_SELF_SIGNUP_ENABLED=true)', () => {
+    const shop = { name: 'Corner Shop', address_line: '1 High St', postcode: 'E1 6AN' } as any;
+    const previous = process.env.PARTNER_SELF_SIGNUP_ENABLED;
+    afterEach(() => {
+      if (previous === undefined) delete process.env.PARTNER_SELF_SIGNUP_ENABLED;
+      else process.env.PARTNER_SELF_SIGNUP_ENABLED = previous;
+    });
+
+    it('rejects registering as a partner with 403 and creates nothing', async () => {
+      delete process.env.PARTNER_SELF_SIGNUP_ENABLED;
+      await expect(service.register('p@b.com', 'Password123!', RoleCode.PARTNER, undefined, undefined, shop)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(userRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('rejects registering with shop details and no role (implicit partner) with 403', async () => {
+      delete process.env.PARTNER_SELF_SIGNUP_ENABLED;
+      await expect(service.register('p@b.com', 'Password123!', undefined, undefined, undefined, shop)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(userRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('rejects upgrading an account to partner with 403', async () => {
+      delete process.env.PARTNER_SELF_SIGNUP_ENABLED;
+      await expect(service.upgradeToPartner({ sub: 'u1' }, shop)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(userRoleRepo.save).not.toHaveBeenCalled();
+    });
   });
 });

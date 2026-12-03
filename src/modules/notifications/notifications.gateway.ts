@@ -21,6 +21,7 @@ import { AuthSessionsService } from '../auth/auth-sessions.service';
 
 import { NotificationViewModel } from './notification.entity';
 import { NotificationsService } from './notifications.service';
+import { allowedOrigins } from '../../common/security/http-exposure';
 
 interface ReadPayload {
   id?: string;
@@ -29,10 +30,7 @@ interface ReadPayload {
 
 @WebSocketGateway({
   cors: {
-    origin:
-      !process.env.CORS_ORIGINS || process.env.CORS_ORIGINS.trim() === '*'
-        ? '*'
-        : process.env.CORS_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean),
+    origin: allowedOrigins(),
     credentials: false,
   },
   namespace: '/notifications',
