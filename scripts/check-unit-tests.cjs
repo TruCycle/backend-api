@@ -24,6 +24,8 @@ const reviewedTests = [
   'src/modules/notifications/nearby-email-privacy.spec.ts',
   'src/common/utils/public-location.spec.ts',
   'src/database/migration-release.spec.ts',
+  'src/database/database-tls.spec.ts',
+  'src/scripts/check-db-tls.spec.ts',
   'src/modules/auth/auth.service.spec.ts',
   'src/modules/notifications/email.service.spec.ts',
   'src/modules/health/readiness.spec.ts',
