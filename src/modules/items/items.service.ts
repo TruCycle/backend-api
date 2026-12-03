@@ -14,6 +14,7 @@ import { KycProfile, KycStatus } from '../users/kyc-profile.entity';
 import { User, UserStatus } from '../users/user.entity';
 
 import { Co2EstimationService } from './co2-estimation.service';
+import { groupDonorItemClaims } from './donor-item-claims';
 import { CreateItemDto, CreateItemImageDto } from './dto/create-item.dto';
 import { SearchItemsDto } from './dto/search-items.dto';
 import { UpdateItemDto } from './dto/update-item.dto';
@@ -409,18 +410,14 @@ export class ItemsService {
     const claimMap = new Map<string, Claim>(claimRows.map((claim) => [claim.item.id, claim]));
 
     const dropoffMap = await this.loadDropoffLocations(rows.map((item) => item.dropoffLocationId));
+    // `claim` keeps the legacy single-claim choice (last row) while the handoff flag is off;
+    // `claims` lists every claim (SEC-TC-REL-08). With the flag on, `claim` may differ from
+    // claims[0] when no claim is approved.
+    const claimsByItem = groupDonorItemClaims(claimRows);
 
     const items = rows.map((item) => {
       const claim = claimMap.get(item.id);
       const metadata = this.sanitizeMetadata(item.metadata ?? undefined);
-      const collector = claim?.collector;
-      const collectorDetails = collector
-        ? {
-          id: collector.id,
-          name: this.displayName(collector),
-          profile_image: collector.profileImageUrl ?? null,
-        }
-        : null;
 
       const latitude =
         typeof item.latitude === 'number' && Number.isFinite(item.latitude) ? Number(item.latitude) : null;
@@ -464,15 +461,8 @@ export class ItemsService {
         },
         dropoff_location: dropoffMap.get(this.sanitizeShopId(item.dropoffLocationId)) ?? null,
         created_at: this.formatDate(item.createdAt),
-        claim: claim
-          ? {
-            id: claim.id,
-            status: claim.status,
-            approved_at: this.formatDate(claim.approvedAt),
-            completed_at: this.formatDate(claim.completedAt),
-            collector: collectorDetails,
-          }
-          : null,
+        claim: claim ? this.donorClaimSummary(claim) : null,
+        claims: (claimsByItem.get(item.id) ?? []).map((entry) => this.donorClaimSummary(entry)),
         reward: rewardAmount,
         reward_currency: rewardCurrency,
       };
@@ -855,6 +845,33 @@ export class ItemsService {
       qr_code: saved.qrCodeUrl,
       created_at: saved.createdAt.toISOString(),
     };
+  }
+
+  /** The claim fields a donor sees on their own listings; no collector contact details. */
+  private donorClaimSummary(claim: Claim) {
+    const collector = claim.collector;
+    return {
+      id: claim.id,
+      status: claim.status,
+      approved_at: this.formatDate(claim.approvedAt),
+      completed_at: this.formatDate(claim.completedAt),
+      collector: collector
+        ? {
+          id: collector.id,
+          name: this.donorFacingCollectorName(collector),
+          profile_image: collector.profileImageUrl ?? null,
+        }
+        : null,
+    };
+  }
+
+  /** Same as a named user's display name, but never derived from the email. */
+  private donorFacingCollectorName(user: User): string {
+    const name = [user.firstName, user.lastName]
+      .map((part) => (typeof part === 'string' ? part.trim() : ''))
+      .filter(Boolean)
+      .join(' ');
+    return name || 'TruCycle member';
   }
 
   private displayName(user: User): string {
