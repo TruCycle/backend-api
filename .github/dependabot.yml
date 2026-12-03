@@ -1,0 +1,21 @@
+# Keeps the GitHub Actions used in .github/workflows up to date.
+# Once the actions are pinned to commit SHAs (SEC-TC-REL-18), Dependabot
+# updates the SHA and its "# vX.Y.Z" comment together, so the pins never
+# go stale. Updates arrive as one grouped pull request a week and go
+# through the same "checks" workflow and review as any other change.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/London
+    open-pull-requests-limit: 5
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: "CI"
