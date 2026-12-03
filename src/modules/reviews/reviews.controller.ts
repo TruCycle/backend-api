@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiBody, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiBody, ApiForbiddenResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { LimitRequests } from '../../common/security/request-rate-limit';
@@ -17,6 +17,7 @@ export class ReviewsController {
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)
   @ApiBody({ description: 'Review payload', type: CreateReviewDto })
+  @ApiForbiddenResponse({ description: 'No completed handoff with this user, or already reviewed' })
   @ApiOkResponse({
     description: 'Created review',
     schema: {
@@ -49,7 +50,7 @@ export class ReviewsController {
               id: 'r1',
               rating: 5,
               comment: 'Nice',
-              reviewer: { id: 'user-id', name: 'Jane Doe' },
+              reviewer: { id: 'user-id', name: 'Jane' },
               created_at: '2024-06-01T10:00:00.000Z',
             },
           ],

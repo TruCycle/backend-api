@@ -2,6 +2,8 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
+import { normalizeUkPostcode } from '../../common/utils/postcode';
+
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { KycProfile, KycStatus } from './kyc-profile.entity';
 import { User } from './user.entity';
@@ -44,6 +46,18 @@ export class UsersService {
     return { id: saved.id, profile_image_url: saved.profileImageUrl };
   }
 
+  private resolveProfilePostcode(input: string | null, current?: string | null): string | null {
+    const value = typeof input === 'string' ? input.trim() : '';
+    if (!value) return null;
+    // The settings form re-sends the saved postcode with every save. An unchanged
+    // legacy value must not block unrelated edits such as a name change.
+    const compact = (text: string) => text.toUpperCase().replace(/\s+/g, '');
+    if (typeof current === 'string' && compact(current) === compact(value)) return current;
+    const normalized = normalizeUkPostcode(value);
+    if (!normalized) throw new BadRequestException('Enter a valid UK postcode');
+    return normalized;
+  }
+
   async updateProfile(userId: string, dto: UpdateProfileDto) {
     const user = await this.repo.findOne({ where: { id: userId } });
     if (!user) throw new NotFoundException('User not found');
@@ -63,7 +77,7 @@ export class UsersService {
       changed = true;
     }
     if (typeof dto.postcode !== 'undefined') {
-      user.postcode = dto.postcode && dto.postcode.length > 0 ? dto.postcode : null;
+      user.postcode = this.resolveProfilePostcode(dto.postcode, user.postcode);
       changed = true;
     }
 

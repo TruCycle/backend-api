@@ -1,4 +1,4 @@
-import { normalizePostcode, resolveOutwardPostcode } from './postcode';
+import { normalizePostcode, normalizeUkPostcode, resolveOutwardPostcode } from './postcode';
 
 describe('Outward postcode public projection', () => {
   const examples = [
@@ -46,5 +46,32 @@ describe('Outward postcode public projection', () => {
   it('leaves full-postcode storage normalization unchanged', () => {
     expect(normalizePostcode('  sw1a  1aa ')).toBe('SW1A 1AA');
     expect(normalizePostcode('sw1a1aa')).toBe('SW1A1AA');
+  });
+});
+
+describe('Full UK postcode normalisation (profile storage)', () => {
+  it.each([
+    ['GIR 0AA', 'GIR 0AA'],
+    ['gir0aa', 'GIR 0AA'],
+    ['e162rd', 'E16 2RD'],
+    [' sw1a  1aa ', 'SW1A 1AA'],
+    ['EC1A1BB', 'EC1A 1BB'],
+    ['M1 1AE', 'M1 1AE'],
+    ['dn16\t9aa', 'DN16 9AA'],
+  ])('normalises %j to %j', (input, expected) => {
+    expect(normalizeUkPostcode(input)).toBe(expected);
+  });
+
+  // BFPO numbers are not UK postcodes in this format and are not accepted.
+  it.each([
+    'BFPO 1234', 'BFPO1234', 'E16', 'SW1A', '', ' ', 'E16 2R', 'E16-2RD', 'E16 2RD London', '12345',
+  ])('rejects %j', (input) => {
+    expect(normalizeUkPostcode(input)).toBeNull();
+  });
+
+  it('rejects non-string values', () => {
+    for (const value of [undefined, null, 12, {}, [], true]) {
+      expect(normalizeUkPostcode(value as unknown as string)).toBeNull();
+    }
   });
 });

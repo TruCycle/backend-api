@@ -2,6 +2,8 @@ import { Body, Controller, ForbiddenException, Get, Post, Query, Req, Unauthoriz
 import { ApiBearerAuth, ApiBody, ApiOkResponse, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { RoleCode } from '../users/role.entity';
+import { userHasRole } from '../users/role.utils';
 
 import { ListNotificationsQueryDto } from './dto/list-notifications-query.dto';
 import { ReadNotificationsDto } from './dto/read-notifications.dto';
@@ -26,8 +28,11 @@ export class NotificationsController {
     return userId;
   }
 
+  // Operational detail: admins only (SEC-TC-REL-16).
   @Get('email-provider')
-  @ApiOperation({ summary: 'Get the active transactional email provider' })
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: 'Get the active transactional email provider (admin only)' })
   @ApiOkResponse({
     description: 'Active email provider and fallback information',
     schema: {
@@ -37,7 +42,8 @@ export class NotificationsController {
       },
     },
   })
-  emailProviderStatus() {
+  emailProviderStatus(@Req() req: any) {
+    if (!userHasRole(req?.user, RoleCode.ADMIN)) throw new ForbiddenException();
     return this.emailService.getProviderStatus();
   }
 

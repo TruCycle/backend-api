@@ -6,14 +6,17 @@ import { resolveOutwardPostcode } from '../../common/utils/postcode';
 import { publicLocationPoint, validLocationPoint } from '../../common/utils/public-location';
 import { safeFailure } from '../../common/utils/safe-log';
 import { Claim, ClaimStatus } from '../claims/claim.entity';
+import { isHandoffV2Enabled } from '../handoff/handoff-config';
 import { NotificationsService } from '../notifications/notifications.service';
-import { QrImageService } from '../qr/qr-image.service';
+import { QrImageService, itemQrContent } from '../qr/qr-image.service';
 import { UserReview } from '../reviews/user-review.entity';
 import { Shop } from '../shops/shop.entity';
 import { KycProfile, KycStatus } from '../users/kyc-profile.entity';
 import { User, UserStatus } from '../users/user.entity';
 
 import { Co2EstimationService } from './co2-estimation.service';
+import { selectDonorViewClaims } from './donor-claim-selection';
+import { groupDonorItemClaims } from './donor-item-claims';
 import { CreateItemDto, CreateItemImageDto } from './dto/create-item.dto';
 import { SearchItemsDto } from './dto/search-items.dto';
 import { UpdateItemDto } from './dto/update-item.dto';
@@ -406,21 +409,17 @@ export class ItemsService {
       itemIds.length > 0
         ? await this.claims.find({ where: { item: { id: In(itemIds) } } })
         : [];
-    const claimMap = new Map<string, Claim>(claimRows.map((claim) => [claim.item.id, claim]));
+    const claimMap = selectDonorViewClaims(claimRows, isHandoffV2Enabled());
 
     const dropoffMap = await this.loadDropoffLocations(rows.map((item) => item.dropoffLocationId));
+    // `claim` keeps the legacy single-claim choice (last row) while the handoff flag is off;
+    // `claims` lists every claim (SEC-TC-REL-08). With the flag on, `claim` may differ from
+    // claims[0] when no claim is approved.
+    const claimsByItem = groupDonorItemClaims(claimRows);
 
     const items = rows.map((item) => {
       const claim = claimMap.get(item.id);
       const metadata = this.sanitizeMetadata(item.metadata ?? undefined);
-      const collector = claim?.collector;
-      const collectorDetails = collector
-        ? {
-          id: collector.id,
-          name: this.displayName(collector),
-          profile_image: collector.profileImageUrl ?? null,
-        }
-        : null;
 
       const latitude =
         typeof item.latitude === 'number' && Number.isFinite(item.latitude) ? Number(item.latitude) : null;
@@ -434,6 +433,7 @@ export class ItemsService {
       return {
         id: item.id,
         title: typeof item.title === 'string' ? item.title.trim() : '',
+        description: this.descriptionForOutput(item.description),
         status: item.status,
         condition: item.condition,
         category: item.category,
@@ -463,15 +463,8 @@ export class ItemsService {
         },
         dropoff_location: dropoffMap.get(this.sanitizeShopId(item.dropoffLocationId)) ?? null,
         created_at: this.formatDate(item.createdAt),
-        claim: claim
-          ? {
-            id: claim.id,
-            status: claim.status,
-            approved_at: this.formatDate(claim.approvedAt),
-            completed_at: this.formatDate(claim.completedAt),
-            collector: collectorDetails,
-          }
-          : null,
+        claim: claim ? this.donorClaimSummary(claim) : null,
+        claims: (claimsByItem.get(item.id) ?? []).map((entry) => this.donorClaimSummary(entry)),
         reward: rewardAmount,
         reward_currency: rewardCurrency,
       };
@@ -598,6 +591,10 @@ export class ItemsService {
   }
 
 
+  private descriptionForOutput(value: unknown): string | null {
+    return typeof value === 'string' && value.trim() ? value.trim() : null;
+  }
+
   async getUserImpactMetrics(userId: string) {
     const normalizedUserId = typeof userId === 'string' ? userId.trim() : '';
     if (!normalizedUserId) {
@@ -646,6 +643,14 @@ export class ItemsService {
 
     const monthlyCo2Raw = monthlyRaw?.monthly_co2 == null ? null : this.coerceNumber(monthlyRaw.monthly_co2);
 
+    // Account-wide: every completed claim where this user was the collector or the donor.
+    const completedExchanges = await this.claims
+      .createQueryBuilder('claim')
+      .leftJoin('claim.item', 'item')
+      .where('claim.status = :completedStatus', { completedStatus: ClaimStatus.COMPLETE })
+      .andWhere('(claim.collector_id = :userId OR item.donor_id = :userId)', { userId: normalizedUserId })
+      .getCount();
+
     const goalKg = this.monthlyCo2GoalKg;
     const totalCo2SavedKg = totalCo2Raw === null ? null : this.roundMetric(totalCo2Raw);
     const monthlyAchievedKg = monthlyCo2Raw === null ? null : this.roundMetric(monthlyCo2Raw);
@@ -659,6 +664,7 @@ export class ItemsService {
       total_co2_saved_kg: totalCo2SavedKg,
       items_exchanged: itemsExchanged,
       items_donated: itemsDonated,
+      completed_exchanges: Math.max(0, Math.trunc(this.coerceNumber(completedExchanges))),
       monthly_goal: {
         target_kg: targetKg,
         achieved_kg: monthlyAchievedKg,
@@ -722,7 +728,10 @@ export class ItemsService {
     // Attempt to generate and upload a QR PNG to Cloudinary.
     // If it fails, fall back to a computed URL based on ITEM_QR_BASE_URL.
     try {
-      const uploadedUrl = await this.qrImage.generateAndUploadItemQrPng(saved.id);
+      const uploadedUrl = await this.qrImage.generateAndUploadItemQrPng(saved.id, {
+        pickupOption: saved.pickupOption,
+        dropoffLocationId: saved.dropoffLocationId,
+      });
       if (uploadedUrl) {
         saved.qrCodeUrl = uploadedUrl;
         await this.items.update(saved.id, { qrCodeUrl: saved.qrCodeUrl });
@@ -843,11 +852,38 @@ export class ItemsService {
     };
   }
 
+  /** The claim fields a donor sees on their own listings; no collector contact details. */
+  private donorClaimSummary(claim: Claim) {
+    const collector = claim.collector;
+    return {
+      id: claim.id,
+      status: claim.status,
+      approved_at: this.formatDate(claim.approvedAt),
+      completed_at: this.formatDate(claim.completedAt),
+      collector: collector
+        ? {
+          id: collector.id,
+          name: this.donorFacingCollectorName(collector),
+          profile_image: collector.profileImageUrl ?? null,
+        }
+        : null,
+    };
+  }
+
+  /** Same as a named user's display name, but never derived from the email. */
+  private donorFacingCollectorName(user: User): string {
+    const name = [user.firstName, user.lastName]
+      .map((part) => (typeof part === 'string' ? part.trim() : ''))
+      .filter(Boolean)
+      .join(' ');
+    return name || 'TruCycle member';
+  }
+
   private displayName(user: User): string {
     const name = [user.firstName, user.lastName].filter(Boolean).join(' ').trim();
     if (name) return name;
-    if (typeof user.email === 'string') return user.email.split('@')[0];
-    return '';
+    // SEC-TC-REL-15: public-facing names never come from the email address.
+    return 'TruCycle member';
   }
 
   private async buildOwnerDetails(userId: string) {
@@ -962,10 +998,7 @@ export class ItemsService {
     return {
       id: item.id,
       title: typeof item.title === 'string' ? item.title.trim() : item.title,
-      description:
-        typeof item.description === 'string' && item.description.trim()
-          ? item.description.trim()
-          : null,
+      description: this.descriptionForOutput(item.description),
       status: item.status,
       condition: item.condition,
       category: item.category,
@@ -1034,6 +1067,7 @@ export class ItemsService {
     if (dto.deliveryPreferences !== undefined) {
       item.deliveryPreferences = dto.deliveryPreferences ? dto.deliveryPreferences : null;
     }
+    const previousQrContent = itemQrContent(item.id, { pickupOption: item.pickupOption, dropoffLocationId: item.dropoffLocationId });
     if (dto.dropoffLocationId !== undefined) {
       item.dropoffLocationId = dto.dropoffLocationId ?? null;
     }
@@ -1098,6 +1132,22 @@ export class ItemsService {
     }
 
     const saved = await this.items.save(item);
+
+    // Handoff v2: an exchange item's stored QR is the /handoff page until it gets a
+    // drop-off shop, which needs the item-id QR for shop intake (and back again).
+    // Only regenerates when the payload would change, so never while the flag is off.
+    const qrScope = { pickupOption: saved.pickupOption, dropoffLocationId: saved.dropoffLocationId ?? null };
+    if (itemQrContent(saved.id, qrScope) !== previousQrContent) {
+      try {
+        const uploadedUrl = await this.qrImage.generateAndUploadItemQrPng(saved.id, qrScope);
+        if (uploadedUrl) {
+          saved.qrCodeUrl = uploadedUrl;
+          await this.items.update(saved.id, { qrCodeUrl: uploadedUrl });
+        }
+      } catch (err) {
+        this.logger.warn(safeFailure('item_update_qr_regenerate', err));
+      }
+    }
 
     if (recalcCo2) {
       try {
@@ -1197,6 +1247,7 @@ export class ItemsService {
     const qb = this.items.createQueryBuilder('item')
       .select('item.id', 'id')
       .addSelect('item.title', 'title')
+      .addSelect('item.description', 'description')
       .addSelect('item.status', 'status')
       .addSelect('item.condition', 'condition')
       .addSelect('item.category', 'category')
@@ -1359,6 +1410,7 @@ export class ItemsService {
       return {
         id: row.id,
         title,
+        description: this.descriptionForOutput(row.description),
         status: row.status,
         condition: row.condition,
         category: row.category,

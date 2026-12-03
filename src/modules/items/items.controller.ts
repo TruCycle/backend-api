@@ -256,6 +256,7 @@ export class ItemsController {
           total_co2_saved_kg: 12.5,
           items_exchanged: 10,
           items_donated: 32,
+          completed_exchanges: 12,
           monthly_goal: {
             target_kg: 50,
             achieved_kg: 8.4,
