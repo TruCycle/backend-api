@@ -2,6 +2,7 @@ import { GUARDS_METADATA, INTERCEPTORS_METADATA } from '@nestjs/common/constants
 
 import { AuthRateLimitGuard } from '../../modules/auth/auth-rate-limit.guard';
 import { AuthController } from '../../modules/auth/auth.controller';
+import { HandoffController } from '../../modules/handoff/handoff.controller';
 import { ClaimsController } from '../../modules/claims/claims.controller';
 import { ItemsController } from '../../modules/items/items.controller';
 import { MessagesController } from '../../modules/messages/messages.controller';
@@ -24,6 +25,7 @@ const covered: Array<[string, { prototype: object }, string, string]> = [
   ['PATCH /claims/:id/approve', ClaimsController, 'approve', 'claim_approve'],
   ['POST /items/:id/collect', ItemsController, 'collect', 'claim_complete'],
   ['POST /qr/item/:itemId/claim-out', QrController, 'claimOut', 'claim_complete'],
+  ['POST /handoff/complete', HandoffController, 'complete', 'claim_complete'],
   ['POST /qr/scan', QrController, 'scan', 'qr_scan'],
   ['POST /qr/item/:itemId/dropoff-in', QrController, 'dropoffIn', 'qr_write'],
   ['POST /qr/item/:itemId/recycle-in', QrController, 'recycleIn', 'qr_write'],
