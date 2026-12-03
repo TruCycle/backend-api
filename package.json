@@ -16,10 +16,13 @@
     "format": "prettier --write \"{src,test}/**/*.ts\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "migration:run": "ts-node -r tsconfig-paths/register ./src/scripts/run-migrations.ts",
+    "credentials:reset": "ts-node -r tsconfig-paths/register ./src/scripts/reset-credentials.ts",
     "test": "jest --passWithNoTests",
     "test:unit": "node scripts/check-unit-tests.cjs",
+    "test:actions": "node --test scripts/check-pinned-actions.test.cjs",
     "test:watch": "jest --watch",
-    "test:cov": "jest --coverage"
+    "test:cov": "jest --coverage",
+    "test:security": "jest -c jest.security.config.ts"
   },
   "dependencies": {
     "@nestjs/common": "^10.0.0",
