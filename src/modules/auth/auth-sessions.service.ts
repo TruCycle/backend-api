@@ -7,6 +7,7 @@ import { EntityManager, In, IsNull, MoreThan, Repository } from 'typeorm';
 import { AUTH_SESSION_OPTIONS, AuthSessionOptions } from '../../common/security/auth-session-options';
 import { UserRole } from '../users/user-role.entity';
 import { User, UserStatus } from '../users/user.entity';
+import { USER_SELECT_WITH_CREDENTIALS } from '../users/user-credentials';
 
 import { AuthSession } from './auth-session.entity';
 
@@ -169,7 +170,7 @@ export class AuthSessionsService {
   }
 
   private lockUser(manager: EntityManager, id: string): Promise<User | null> {
-    return manager.getRepository(User).findOne({ where: { id }, loadEagerRelations: false, lock: { mode: 'pessimistic_write' } });
+    return manager.getRepository(User).findOne({ where: { id }, select: USER_SELECT_WITH_CREDENTIALS, loadEagerRelations: false, lock: { mode: 'pessimistic_write' } });
   }
 
   private invalid(): never { throw new UnauthorizedException('Invalid or expired session'); }

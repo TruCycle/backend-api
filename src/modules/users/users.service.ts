@@ -2,7 +2,6 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
-import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { KycProfile, KycStatus } from './kyc-profile.entity';
 import { User } from './user.entity';
@@ -15,15 +14,6 @@ export class UsersService {
     @InjectRepository(KycProfile)
     private readonly kycs: Repository<KycProfile>,
   ) {}
-
-  async create(dto: CreateUserDto): Promise<User> {
-    const user = this.repo.create({ email: dto.email });
-    return this.repo.save(user);
-  }
-
-  async findAll(): Promise<User[]> {
-    return this.repo.find({ order: { createdAt: 'DESC' } });
-  }
 
   async getVerification(userId: string) {
     const user = await this.repo.findOne({ where: { id: userId } });

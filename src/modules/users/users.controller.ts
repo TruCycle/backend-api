@@ -1,9 +1,8 @@
-import { Body, Controller, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Param, Patch, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 
-import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateProfileImageDto } from './dto/update-profile-image.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { UsersService } from './users.service';
@@ -14,49 +13,6 @@ import { UsersService } from './users.service';
 @Controller('users')
 export class UsersController {
   constructor(private readonly users: UsersService) {}
-
-  @Get()
-  @ApiOperation({ summary: 'List users (admin/debug)' })
-  @ApiOkResponse({
-    description: 'Array of users',
-    schema: {
-      example: {
-        status: 'success',
-        message: 'OK',
-        data: [
-          {
-            id: 'user-id',
-            email: 'user@example.com',
-            firstName: 'Jane',
-            lastName: 'Doe',
-            status: 'active',
-            profileImageUrl: null,
-            createdAt: '2024-06-01T10:00:00.000Z',
-          },
-        ],
-      },
-    },
-  })
-  async list() {
-    return this.users.findAll();
-  }
-
-  @Post()
-  @ApiOperation({ summary: 'Create a user (admin/debug)' })
-  @ApiBody({ description: 'User creation payload', type: CreateUserDto })
-  @ApiOkResponse({
-    description: 'Created user',
-    schema: {
-      example: {
-        status: 'success',
-        message: 'OK',
-        data: { id: 'user-id', email: 'user@example.com' },
-      },
-    },
-  })
-  async create(@Body() dto: CreateUserDto) {
-    return this.users.create(dto);
-  }
 
   @Get(':id/verification')
   @ApiOperation({ summary: 'Retrieve user verification status' })
@@ -70,7 +26,9 @@ export class UsersController {
       },
     },
   })
-  async verification(@Param('id') id: string) {
+  async verification(@Req() req: any, @Param('id') id: string) {
+    // Callers may read only their own verification record.
+    if (typeof req?.user?.sub !== 'string' || req.user.sub !== id) throw new ForbiddenException();
     return this.users.getVerification(id);
   }
 
