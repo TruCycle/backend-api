@@ -21,6 +21,7 @@ import { User } from '../users/user.entity';
 
 import { MessagesPresenceService } from './messages-presence.service';
 import { MessagesService, MessageViewModel } from './messages.service';
+import { allowedOrigins } from '../../common/security/http-exposure';
 
 interface JoinRoomPayload {
   otherUserId: string;
@@ -46,10 +47,7 @@ interface SendMessagePayload {
 
 @WebSocketGateway({
   cors: {
-    origin:
-      !process.env.CORS_ORIGINS || process.env.CORS_ORIGINS.trim() === '*'
-        ? '*'
-        : process.env.CORS_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean),
+    origin: allowedOrigins(),
     credentials: false,
   },
   namespace: '/messages',

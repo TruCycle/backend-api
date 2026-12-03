@@ -40,6 +40,9 @@ jobs:
       - name: Isolated unit tests
         if: success() || failure()
         run: npm run test:unit
+      - name: HTTP security tests
+        if: success() || failure()
+        run: npm run test:security
       - name: Build
         if: success() || failure()
         run: npm run build
