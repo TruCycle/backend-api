@@ -4,6 +4,7 @@ import * as path from 'path';
 import { ValidationPipe } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
+import type { NextFunction, Request, Response } from 'express';
 
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { ResponseInterceptor } from './common/interceptors/response.interceptor';
@@ -13,6 +14,10 @@ import { allowedOrigins, apiDocsEnabled } from './common/security/http-exposure'
 // Everything main.ts applies to the HTTP app, in one place so tests boot the
 // same configuration rather than a copy of it.
 export function configureApp(app: NestExpressApplication, environment: NodeJS.ProcessEnv = process.env): void {
+  // First, so preflights, static files, docs and errors all get them.
+  app.disable('x-powered-by');
+  app.use(securityHeaders);
+
   // CORS: explicit origins only, never a wildcard (see http-exposure.ts).
   app.enableCors({ origin: allowedOrigins(environment), credentials: false });
 
@@ -38,4 +43,14 @@ export function configureApp(app: NestExpressApplication, environment: NodeJS.Pr
 
   // API docs are off unless API_DOCS_ENABLED=true (production leaves it unset).
   if (apiDocsEnabled(environment)) setupApiDocs(app);
+}
+
+// Baseline headers for every HTTP response. The CSP sets only frame-ancestors
+// so Swagger UI (when enabled) still loads. HSTS is added at the Cloudflare edge.
+function securityHeaders(_req: Request, res: Response, next: NextFunction): void {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  next();
 }
