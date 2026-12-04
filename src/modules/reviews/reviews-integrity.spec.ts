@@ -178,9 +178,9 @@ describe('Public reviewer name (SEC-TC-REL-15)', () => {
     ['no name', { firstName: null, lastName: null }],
     ['last name only', { firstName: null, lastName: 'Surname' }],
     ['whitespace first name', { firstName: '   ', lastName: null }],
-  ])('uses "TruCycle member" and never the email for %s', async (_label, names) => {
+  ])('uses "Community member" and never the email for %s', async (_label, names) => {
     const result = await listWith(names);
-    expect(result.reviews[0].reviewer).toEqual({ id: 'reviewer', name: 'TruCycle member' });
+    expect(result.reviews[0].reviewer).toEqual({ id: 'reviewer', name: 'Community member' });
     expect(JSON.stringify(result)).not.toMatch(/secret|example\.test/);
   });
 

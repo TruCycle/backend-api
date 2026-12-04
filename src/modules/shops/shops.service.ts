@@ -10,6 +10,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, Repository } from 'typeorm';
 
 import { validLocationPoint } from '../../common/utils/public-location';
+import { publicFirstName } from '../../common/utils/public-name';
 import { GeoService } from '../../geo/geo.service';
 import { Claim } from '../claims/claim.entity';
 import { ItemGeocodingService } from '../items/item-geocoding.service';
@@ -367,7 +368,7 @@ export class ShopsService {
               collector: claim.collector
                 ? {
                     id: claim.collector.id,
-                    name: [claim.collector.firstName, claim.collector.lastName].filter(Boolean).join(' ').trim() || 'Community member',
+                    name: publicFirstName(claim.collector),
                     profile_image: claim.collector.profileImageUrl ?? null,
                   }
                 : null,
@@ -455,7 +456,7 @@ export class ShopsService {
               collector: claim.collector
                 ? {
                     id: claim.collector.id,
-                    name: [claim.collector.firstName, claim.collector.lastName].filter(Boolean).join(' ').trim() || 'Community member',
+                    name: publicFirstName(claim.collector),
                     profile_image: claim.collector.profileImageUrl ?? null,
                   }
                 : null,
