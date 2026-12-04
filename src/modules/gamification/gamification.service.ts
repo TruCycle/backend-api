@@ -3,11 +3,13 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 
 import { resolveOutwardPostcode } from '../../common/utils/postcode';
+import { COMMUNITY_MEMBER_LABEL } from '../../common/utils/public-name';
 import { Claim, ClaimStatus } from '../claims/claim.entity';
-import { FoundItem, FoundItemStatus } from '../found-items/found-item.entity';
 import { FoundItemClaim, FoundItemClaimStatus } from '../found-items/found-item-claim.entity';
+import { FoundItem, FoundItemStatus } from '../found-items/found-item.entity';
 import { Item } from '../items/item.entity';
 import { User } from '../users/user.entity';
+
 import { GamificationBadge } from './badge.entity';
 import { type CommunityBoardWindow } from './dto/community-board-query.dto';
 import { GamificationBadgeFilter, GamificationBadgesQueryDto } from './dto/gamification-badges-query.dto';
@@ -78,7 +80,6 @@ const FOUND_ITEM_POST_POINTS = 50;
 const FOUND_ITEM_CLAIM_POINTS = 25;
 const FOUND_ITEM_PICKED_UP_POINTS = 30;
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
-const COMMUNITY_MEMBER_LABEL = 'Community member';
 
 interface CommunityBoardPostcodeEntry {
   readonly postcode: string;

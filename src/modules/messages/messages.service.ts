@@ -1,3 +1,5 @@
+import { randomUUID } from 'crypto';
+
 import {
   BadRequestException,
   ConflictException,
@@ -12,25 +14,29 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
-import { randomUUID } from 'crypto';
-import { safeFailure } from '../../common/utils/safe-log';
 
+import { COMMUNITY_MEMBER_LABEL } from '../../common/utils/public-name';
+import { safeFailure } from '../../common/utils/safe-log';
+import { User, UserStatus } from '../users/user.entity';
+
+import { GeneralMessageDto } from './dto/general-message.dto';
+import { ListMessagesQueryDto } from './dto/list-messages-query.dto';
+import { SendImageMessageDto } from './dto/send-image-message.dto';
+import { INSERT_READ_RECEIPTS_SQL, UNREAD_COUNTS_SQL } from './message-read-state';
 import { MessageRoom } from './message-room.entity';
 import { Message, MessageCategory } from './message.entity';
 import { MessagesMediaService } from './messages-media.service';
 import { MessagesPresenceService } from './messages-presence.service';
 import { MessagesGateway } from './messages.gateway';
-import { SendImageMessageDto } from './dto/send-image-message.dto';
-import { GeneralMessageDto } from './dto/general-message.dto';
-import { ListMessagesQueryDto } from './dto/list-messages-query.dto';
-import { User, UserStatus } from '../users/user.entity';
-import { INSERT_READ_RECEIPTS_SQL, UNREAD_COUNTS_SQL } from './message-read-state';
+
+
+
 
 export type MessageDirection = 'incoming' | 'outgoing' | 'general';
 
 // Compatibility projection: existing HTTP/socket clients concatenate these name
 // fields. Keep their shape while returning a label, never account name fields.
-const MESSAGE_MEMBER_LABEL = 'Community member';
+const MESSAGE_MEMBER_LABEL = COMMUNITY_MEMBER_LABEL;
 
 export interface MessageViewModel {
   id: string;

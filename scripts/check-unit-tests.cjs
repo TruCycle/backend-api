@@ -19,6 +19,7 @@ const reviewedTests = [
   'src/common/utils/postcode.spec.ts',
   'src/modules/users/users-profile-postcode.spec.ts',
   'src/common/utils/safe-log.spec.ts',
+  'src/common/utils/public-name.spec.ts',
   'src/common/utils/operational-log-privacy.spec.ts',
   'src/common/filters/http-exception.filter.spec.ts',
   'src/modules/notifications/nearby-email-privacy.spec.ts',

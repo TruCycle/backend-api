@@ -142,7 +142,7 @@ describe('Public item claim privacy', () => {
       completed_at: null,
       collector: {
         id: claim.collector.id,
-        name: `${claim.collector.firstName} ${claim.collector.lastName}`,
+        name: claim.collector.firstName,
         profile_image: claim.collector.profileImageUrl,
       },
     })));
