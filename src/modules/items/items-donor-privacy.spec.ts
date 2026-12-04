@@ -174,7 +174,7 @@ describe.each(['real names', 'email fallback'])('Public donor privacy with %s', 
     });
     if (viewerId === donor.id) {
       expect(result.claims[0].collector).toEqual({
-        id: claim.collector.id, name: 'Authorized Collector', profile_image: null,
+        id: claim.collector.id, name: 'Authorized', profile_image: null,
       });
       expect(claims.find).toHaveBeenCalledWith({ where: { item: { id: item.id } }, relations: ['collector'] });
     } else {
