@@ -120,6 +120,19 @@ If a sending command prints `DRY RUN` instead of `Sending to …`, the flags did
 - One run at a time: `--apply` holds `credentials-notice-sent.txt.lock` and refuses to start if it exists. If a run was killed, delete the `.lock` file before the next one.
 - One copy per address: two accounts whose emails differ only in letter case get one email. Suspended and deleted users are not emailed. Output is counts only.
 
+## Record
+
+**3 Dec 2026, production (Ade):**
+- **About 15:46: reset applied in the Supabase SQL editor**, not with `reset-credentials.ts`. It ran as one transaction with the same writes as `--apply`.
+  - Afterwards there were 0 unrevoked sessions, 0 users with a password and 0 outstanding reset codes.
+  - 5 accounts are Google-only.
+- **`JWT_SECRET` rotated** by Ade. `/health/ready` returned 200 afterwards.
+- **Notice sent with `notify-credential-reset.ts`:**
+  - The dry run counted 22 recipients.
+  - A test copy arrived in Ade's inbox.
+  - `--apply` sent to all 22. Resend shows 23 emails (22 plus the test), all delivered.
+  - Resend click tracking is off, so the links in the notice go straight to `trucycle.co.uk`.
+
 ## Rollback
 
 **None. The change is irreversible by design.** Restoring the old hashes would restore the exposed credentials. Take a backup before applying anyway (session-mode connection, as in `merge-runbook.md`). It protects you if the run does something unexpected to other columns:
