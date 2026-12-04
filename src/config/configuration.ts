@@ -8,6 +8,8 @@ export default () => ({
     password: process.env.DB_PASS || 'postgres',
     name: process.env.DB_NAME || 'trucycle',
     ssl: process.env.DB_SSL === 'true',
+    // Public CA certificate (PEM) that signs the database server certificate.
+    sslCa: process.env.DB_SSL_CA || undefined,
     logging: process.env.DB_LOGGING === 'true',
     // Legacy TYPEORM_SYNC cannot authorise automatic schema changes.
     synchronize: false,

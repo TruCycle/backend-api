@@ -164,7 +164,7 @@ describe('Migration release boundary (no database or migration imports)', () => 
     const settings = { host: 'synthetic.invalid', port: 5432, user: 'test-user', password: 'not-a-secret', name: 'test-db', ssl, logging: true,
       synchronize: true, migrationsRun: true, dropSchema: true, installExtensions: true };
     const options = buildDatabaseOptions(settings);
-    expect(options).toMatchObject({ ssl, synchronize: false, migrationsRun: false, dropSchema: false, installExtensions: false });
+    expect(options).toMatchObject({ ssl: ssl ? { rejectUnauthorized: true } : false, synchronize: false, migrationsRun: false, dropSchema: false, installExtensions: false });
     expect(options.username).toBe(settings.user);
     expect(options.database).toBe(settings.name);
   });
