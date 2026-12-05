@@ -182,7 +182,7 @@ describe('Activation recovery with synthetic repositories only', () => {
     users.findOne.mockResolvedValue({ ...user, status: UserStatus.ACTIVE });
     await service.requestPasswordReset(user.email.toUpperCase());
     expect(users.findOne).toHaveBeenLastCalledWith(expect.objectContaining({ where: { id: user.id }, lock: { mode: 'pessimistic_write' } }));
-    expect(users.update).toHaveBeenCalledWith(user.id, { resetOtpHash: 'synthetic-hash', resetOtpExpiresAt: expect.any(Date) });
+    expect(users.update).toHaveBeenCalledWith(user.id, { resetOtpHash: 'synthetic-hash', resetOtpExpiresAt: expect.any(Date), resetOtpFailedAttempts: 0 });
     expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: user.email }));
     expect(users.update.mock.invocationCallOrder[0]).toBeLessThan(sendEmail.mock.invocationCallOrder[0]);
   });
