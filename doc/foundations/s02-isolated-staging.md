@@ -1,5 +1,11 @@
 # S02: Isolated staging
 
+**5 December 2026:** this is the original provisioning plan. Current Railway staging
+uses a Postgres service, rather than the proposed Supabase project. Read the
+[`current inventory and recovery supplement`](platform-recovery-evidence.md)
+before following these steps; do not provision a duplicate database or treat the
+Supabase-specific guard below as a validated Railway restore guard.
+
 **Owner:** Ade. **Status:** plan only. Nothing here has been provisioned, deployed or changed.
 
 Every step below is an **Ade action**, and each numbered action starts with **Ade:**. Values in `<angle brackets>` are placeholders. Never paste a real secret into a document, a chat or a commit.

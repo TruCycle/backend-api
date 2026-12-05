@@ -1,5 +1,11 @@
 # Foundations pack (Track I)
 
+**Current-state supplement (5 December 2026):** read
+[`platform-recovery-evidence.md`](platform-recovery-evidence.md) before executing
+the older S02 provisioning checklist. Railway staging now exists on Postgres; the
+supplement records current service health, the volume-backup gap and gated recovery
+evidence still required. The plans below are not a current account inventory.
+
 **Owner:** Ade. **Status:** documents only, plus one draft code PR for the Vision Worker. Nothing has been deployed. No account, provider, secret or database has been changed.
 
 | Item | Document | What it is |
