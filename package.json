@@ -21,7 +21,7 @@
     "credentials:notify": "ts-node -r tsconfig-paths/register ./src/scripts/notify-credential-reset.ts",
     "test": "jest --passWithNoTests",
     "test:unit": "node scripts/check-unit-tests.cjs",
-    "test:actions": "node --test scripts/check-pinned-actions.test.cjs",
+    "test:actions": "node --test scripts/check-pinned-actions.test.cjs scripts/strip-pr-footer.test.cjs",
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
     "test:security": "jest -c jest.security.config.ts"
