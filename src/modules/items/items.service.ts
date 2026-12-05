@@ -4,6 +4,7 @@ import { In, Repository } from 'typeorm';
 
 import { resolveOutwardPostcode } from '../../common/utils/postcode';
 import { publicLocationPoint, validLocationPoint } from '../../common/utils/public-location';
+import { COMMUNITY_MEMBER_LABEL, publicFirstName } from '../../common/utils/public-name';
 import { safeFailure } from '../../common/utils/safe-log';
 import { Claim, ClaimStatus } from '../claims/claim.entity';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -31,7 +32,7 @@ const DEFAULT_LIMIT = 10;
 const MAX_LIMIT = 50;
 const DEFAULT_PAGE = 1;
 const MAX_PAGE = 100;
-const PUBLIC_DONOR_LABEL = 'Community member';
+const PUBLIC_DONOR_LABEL = COMMUNITY_MEMBER_LABEL;
 const PUBLIC_ITEM_STATUSES: readonly ItemStatus[] = [
   ItemStatus.ACTIVE,
   // Once a claim is approved the item is still visible for tracking/logistics
@@ -858,27 +859,11 @@ export class ItemsService {
       collector: collector
         ? {
           id: collector.id,
-          name: this.donorFacingCollectorName(collector),
+          name: publicFirstName(collector),
           profile_image: collector.profileImageUrl ?? null,
         }
         : null,
     };
-  }
-
-  /** Same as a named user's display name, but never derived from the email. */
-  private donorFacingCollectorName(user: User): string {
-    const name = [user.firstName, user.lastName]
-      .map((part) => (typeof part === 'string' ? part.trim() : ''))
-      .filter(Boolean)
-      .join(' ');
-    return name || 'TruCycle member';
-  }
-
-  private displayName(user: User): string {
-    const name = [user.firstName, user.lastName].filter(Boolean).join(' ').trim();
-    if (name) return name;
-    // SEC-TC-REL-15: public-facing names never come from the email address.
-    return 'TruCycle member';
   }
 
   private async buildOwnerDetails(userId: string) {
@@ -984,7 +969,7 @@ export class ItemsService {
       collector: claim.collector
         ? {
           id: claim.collector.id,
-          name: this.displayName(claim.collector),
+          name: publicFirstName(claim.collector),
           profile_image: claim.collector.profileImageUrl ?? null,
         }
         : null,

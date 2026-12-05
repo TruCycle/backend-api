@@ -10,6 +10,7 @@ import { In, IsNull, LessThanOrEqual, MoreThan, Not, Repository } from 'typeorm'
 
 import { normalizePostcode, resolveOutwardPostcode } from '../../common/utils/postcode';
 import { projectFoundItemAreaLocation, projectFoundItemLocation, publicLocationPoint, validLocationPoint } from '../../common/utils/public-location';
+import { COMMUNITY_MEMBER_LABEL } from '../../common/utils/public-name';
 import { safeFailure } from '../../common/utils/safe-log';
 import { GamificationService } from '../gamification/gamification.service';
 import { ItemGeocodingService } from '../items/item-geocoding.service';
@@ -41,7 +42,7 @@ const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
 const DEFAULT_PAGE = 1;
 // Real names and email-derived labels stay private until optional display names exist.
-const PUBLIC_ACTOR_LABEL = 'Community member';
+const PUBLIC_ACTOR_LABEL = COMMUNITY_MEMBER_LABEL;
 const ACTIVE_CLAIM_STATUSES: readonly FoundItemClaimStatus[] = [FoundItemClaimStatus.PENDING, FoundItemClaimStatus.ACKNOWLEDGED];
 const FOUND_ITEM_FALLBACK_IMPACT_FACTORS: Record<string, { defaultWeightKg: number; impactFactor: number }> = {
   furniture: { defaultWeightKg: 25, impactFactor: 3.44 },

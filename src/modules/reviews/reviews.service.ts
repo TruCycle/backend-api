@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
+import { COMMUNITY_MEMBER_LABEL } from '../../common/utils/public-name';
 import { Claim, ClaimStatus } from '../claims/claim.entity';
 import { User } from '../users/user.entity';
 
@@ -10,7 +11,7 @@ import { UserReview } from './user-review.entity';
 
 export const REVIEW_REQUIRES_HANDOFF_MESSAGE = "You can review someone after you've completed a handoff with them";
 const REVIEW_ALREADY_EXISTS_MESSAGE = 'You have already reviewed this user';
-const PUBLIC_REVIEWER_FALLBACK_NAME = 'TruCycle member';
+const PUBLIC_REVIEWER_FALLBACK_NAME = COMMUNITY_MEMBER_LABEL;
 
 @Injectable()
 export class ReviewsService {

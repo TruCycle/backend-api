@@ -96,7 +96,7 @@ describe('Donor listed items expose every claim (SEC-TC-REL-08)', () => {
 
     expect(items.lamp.claim).toEqual({
       id: 'done', status: ClaimStatus.COMPLETE, approved_at: null, completed_at: '2026-11-07T00:00:00.000Z',
-      collector: { id: 'done-collector', name: 'Col done', profile_image: null },
+      collector: { id: 'done-collector', name: 'Col', profile_image: null },
     });
     expect(items.chair.claim?.id).toBe('chair-pending');
     expect(items.empty.claim).toBeNull();
@@ -130,7 +130,7 @@ describe('Donor listed items expose every claim (SEC-TC-REL-08)', () => {
     const names = [item.claim?.collector?.name, ...(item.claims as Array<{ collector: { name: string } }>).map((entry) => entry.collector.name)];
 
     expect(item.claim?.id).toBe('unnamed');
-    expect(names).toEqual(['TruCycle member', 'Col chair-pending', 'TruCycle member']);
+    expect(names).toEqual(['Community member', 'Col', 'Community member']);
     for (const name of names) {
       expect(name).not.toContain('secret');
       expect(name).not.toContain('@');

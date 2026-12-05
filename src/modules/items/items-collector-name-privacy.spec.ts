@@ -113,42 +113,69 @@ describe('Collector display name privacy', () => {
   });
 
   describe("donor's item view (getPublicItem)", () => {
-    it('shows "TruCycle member" for a nameless collector and never leaks the email', async () => {
+    it('shows "Community member" for a nameless collector and never leaks the email', async () => {
       const result = await service.getPublicItem(item.id, 'owner-id');
 
       expect(result.claims).toHaveLength(1);
-      expect(result.claims[0].collector?.name).toBe('TruCycle member');
+      expect(result.claims[0].collector?.name).toBe('Community member');
       const body = JSON.stringify(result);
       expect(body).not.toContain('jane.doe');
       expect(body).not.toContain('example.com');
     });
 
-    it('still shows the collector\'s real name when they have one', async () => {
+    it('shows the collector\'s first name only (F-01)', async () => {
       claim.collector = collector({ firstName: 'Jane', lastName: 'Doe' });
 
       const result = await service.getPublicItem(item.id, 'owner-id');
 
-      expect(result.claims[0].collector?.name).toBe('Jane Doe');
+      expect(result.claims[0].collector?.name).toBe('Jane');
     });
   });
 
   describe("donor's listed items (getUserListedItems)", () => {
-    it('shows "TruCycle member" for a nameless collector and never leaks the email', async () => {
+    it('shows "Community member" for a nameless collector and never leaks the email', async () => {
       const result = await service.getUserListedItems('owner-id', {});
 
       expect(result.items).toHaveLength(1);
-      expect(result.items[0].claim?.collector?.name).toBe('TruCycle member');
+      expect(result.items[0].claim?.collector?.name).toBe('Community member');
       const body = JSON.stringify(result);
       expect(body).not.toContain('jane.doe');
       expect(body).not.toContain('example.com');
     });
 
-    it('still shows the collector\'s real name when they have one', async () => {
+    it('shows the collector\'s first name when there is no last name', async () => {
       claim.collector = collector({ firstName: 'Jane', lastName: '' });
 
       const result = await service.getUserListedItems('owner-id', {});
 
       expect(result.items[0].claim?.collector?.name).toBe('Jane');
+    });
+  });
+
+  // F-01 regression: a donor must never see a collector's last name or email, on any donor view.
+  describe('donor never sees a collector\'s last name or email', () => {
+    const LAST = 'Zzlastname';
+    const EMAIL = 'zz.collector.private@example.test';
+
+    beforeEach(() => {
+      claim.collector = collector({ firstName: 'Jane', lastName: LAST, email: EMAIL });
+    });
+
+    it('in the item view, including every claim in the requests list', async () => {
+      const body = JSON.stringify(await service.getPublicItem(item.id, 'owner-id'));
+      expect(body).toContain('"name":"Jane"');
+      expect(body).not.toContain(LAST);
+      expect(body).not.toContain(EMAIL);
+      expect(body).not.toContain('zz.collector');
+    });
+
+    it('in the donor\'s listings, in both the single claim and the claims list', async () => {
+      const result = await service.getUserListedItems('owner-id', {});
+      expect(result.items[0].claim?.collector?.name).toBe('Jane');
+      const body = JSON.stringify(result);
+      expect(body).not.toContain(LAST);
+      expect(body).not.toContain(EMAIL);
+      expect(body).not.toContain('zz.collector');
     });
   });
 });
