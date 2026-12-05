@@ -51,6 +51,10 @@ export class User {
   @Column({ name: 'reset_otp_expires_at', type: 'timestamptz', nullable: true })
   resetOtpExpiresAt?: Date | null;
 
+  // Wrong codes entered against the current reset code (migration 039).
+  @Column({ name: 'reset_otp_failed_attempts', type: 'integer', default: 0 })
+  resetOtpFailedAttempts?: number;
+
   @Column({ name: 'profile_image_url', type: 'text', nullable: true })
   profileImageUrl?: string | null;
 

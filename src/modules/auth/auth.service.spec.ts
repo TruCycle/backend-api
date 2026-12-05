@@ -117,6 +117,63 @@ describe('AuthService', () => {
     expect(userRepo.findOne).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_write' } }));
   });
 
+  describe('reset code attempt cap (SEC-TC-REL-04)', () => {
+    // One stored user row; the unlocked read and the locked re-read both see it.
+    async function storedRow(failedAttempts = 0) {
+      const row: any = {
+        id: 'u1', email: 'a@b.com', status: UserStatus.ACTIVE, passwordHash: 'old-hash',
+        resetOtpHash: await password.hash('123456'), resetOtpExpiresAt: new Date(Date.now() + 60_000),
+        resetOtpFailedAttempts: failedAttempts,
+      };
+      userRepo.findOne.mockImplementation(async () => ({ ...row }));
+      userRepo.update.mockImplementation(async (_id: string, changes: any) => { Object.assign(row, changes); });
+      userRepo.save.mockImplementation(async (changes: any) => { Object.assign(row, changes); return changes; });
+      return row;
+    }
+
+    it('counts each wrong code under the row lock and still accepts the right code after 4 wrong ones', async () => {
+      const row = await storedRow();
+      for (let attempt = 1; attempt <= 4; attempt += 1) {
+        await expect(service.resetPassword('a@b.com', '000000', 'NewPassword123!')).rejects.toMatchObject({ status: 401 });
+        expect(row.resetOtpFailedAttempts).toBe(attempt);
+      }
+      expect(userRepo.findOne).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_write' } }));
+      await service.resetPassword('a@b.com', '123456', 'NewPassword123!');
+      expect(row.resetOtpHash).toBeNull();
+      expect(row.resetOtpFailedAttempts).toBe(0);
+    });
+
+    it('discards the code on the 5th wrong attempt, so even the right code is then refused', async () => {
+      const row = await storedRow(4);
+      await expect(service.resetPassword('a@b.com', '000000', 'NewPassword123!')).rejects.toMatchObject({ status: 401 });
+      expect(row.resetOtpHash).toBeNull();
+      expect(row.resetOtpExpiresAt).toBeNull();
+      const attempt = service.resetPassword('a@b.com', '123456', 'NewPassword123!');
+      await expect(attempt).rejects.toBeInstanceOf(UnauthorizedException);
+      await expect(attempt).rejects.toMatchObject({ message: 'Invalid or expired OTP' });
+      expect(row.passwordHash).toBe('old-hash');
+    });
+
+    it('does not count a wrong guess against a code issued after the guess was read', async () => {
+      const row = await storedRow(2);
+      const oldRow = { ...row };
+      row.resetOtpHash = await password.hash('999999');
+      row.resetOtpFailedAttempts = 0;
+      // The unlocked read still sees the old code; the locked re-read sees the new one.
+      userRepo.findOne.mockImplementation(async ({ lock }: any) => (lock ? { ...row } : { ...oldRow }));
+      await expect(service.resetPassword('a@b.com', '000000', 'NewPassword123!')).rejects.toMatchObject({ status: 401 });
+      expect(row.resetOtpFailedAttempts).toBe(0);
+      expect(row.resetOtpHash).not.toBeNull();
+    });
+
+    it('starts every newly issued code with a zero count', async () => {
+      const row = await storedRow(3);
+      await service.requestPasswordReset('a@b.com');
+      expect(row.resetOtpFailedAttempts).toBe(0);
+      expect(row.resetOtpHash).toEqual(expect.any(String));
+    });
+  });
+
   describe('one-step password reset (D3)', () => {
     it.each([
       ['a wrong code', '654321', 60_000],

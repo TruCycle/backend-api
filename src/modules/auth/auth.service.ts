@@ -28,6 +28,9 @@ import { PARTNER_BY_APPROVAL_MESSAGE, partnerSelfSignupEnabled } from './partner
 import { ItemGeocodingService } from '../items/item-geocoding.service';
 import { USER_SELECT_WITH_CREDENTIALS } from '../users/user-credentials';
 
+
+// Wrong reset codes allowed against one code before it is discarded (SEC-TC-REL-04).
+const RESET_OTP_MAX_FAILED_ATTEMPTS = 5;
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
@@ -441,7 +444,7 @@ export class AuthService {
       const locked = await users.findOne({ where: { id: user.id }, loadEagerRelations: false, lock: { mode: 'pessimistic_write' } });
       if (!locked || locked.email !== user.email || locked.status === UserStatus.DELETED || locked.status === UserStatus.SUSPENDED) return null;
       const expiresAt = new Date(Date.now() + expiresInMinutes * 60_000);
-      await users.update(locked.id, { resetOtpHash: otpHash, resetOtpExpiresAt: expiresAt });
+      await users.update(locked.id, { resetOtpHash: otpHash, resetOtpExpiresAt: expiresAt, resetOtpFailedAttempts: 0 });
       if (this.authEmailOutbox?.enabled) {
         await this.authEmailOutbox.enqueue(manager, locked.id,
           { kind: 'password_reset', email: locked.email, otp, otpHash }, expiresAt);
@@ -479,6 +482,7 @@ export class AuthService {
     const acceptedOtpHash = user.resetOtpHash;
     const otpValid = await this.passwordService.compare(normalizedOtp, acceptedOtpHash);
     if (!otpValid) {
+      await this.recordWrongResetCode(user.id, acceptedOtpHash);
       throw new UnauthorizedException('Invalid or expired OTP');
     }
 
@@ -488,7 +492,7 @@ export class AuthService {
       const locked = await users.findOne({ where: { id: user.id }, select: USER_SELECT_WITH_CREDENTIALS, loadEagerRelations: false, lock: { mode: 'pessimistic_write' } });
       if (!locked || locked.email !== normalizedEmail || locked.status === UserStatus.DELETED || locked.status === UserStatus.SUSPENDED || locked.resetOtpHash !== acceptedOtpHash ||
           !locked.resetOtpExpiresAt || new Date(locked.resetOtpExpiresAt).getTime() <= Date.now()) throw new UnauthorizedException('Invalid or expired OTP');
-      locked.passwordHash = hash; locked.resetOtpHash = null; locked.resetOtpExpiresAt = null;
+      locked.passwordHash = hash; locked.resetOtpHash = null; locked.resetOtpExpiresAt = null; locked.resetOtpFailedAttempts = 0;
       await users.save(locked);
       await this.sessions.revokeAllInTransaction(manager, locked.id);
       await this.authEmailOutbox?.discard(manager, locked.id, 'password_reset');
@@ -508,6 +512,25 @@ export class AuthService {
     } catch {
       // Non-fatal if email fails
     }
+  }
+
+  // Counts a wrong code against the code it was checked against, under the row
+  // lock. The fifth wrong code discards the stored code (and any reset email
+  // still queued for it), so the account needs a new code (SEC-TC-REL-04).
+  private async recordWrongResetCode(userId: string, checkedOtpHash: string): Promise<void> {
+    await this.users.manager.transaction(async manager => {
+      const users = manager.getRepository(User);
+      const locked = await users.findOne({ where: { id: userId }, select: USER_SELECT_WITH_CREDENTIALS, loadEagerRelations: false, lock: { mode: 'pessimistic_write' } });
+      // A newer code was issued (or the code was used) since this guess was read: it does not count.
+      if (!locked || locked.resetOtpHash !== checkedOtpHash) return;
+      const failedAttempts = (locked.resetOtpFailedAttempts ?? 0) + 1;
+      if (failedAttempts < RESET_OTP_MAX_FAILED_ATTEMPTS) {
+        await users.update(locked.id, { resetOtpFailedAttempts: failedAttempts });
+        return;
+      }
+      await users.update(locked.id, { resetOtpHash: null, resetOtpExpiresAt: null, resetOtpFailedAttempts: 0 });
+      await this.authEmailOutbox?.discard(manager, locked.id, 'password_reset');
+    });
   }
 
   private passwordResetLoginUrl(): string | undefined {

@@ -227,7 +227,7 @@ describe('Migration release boundary (no database or migration imports)', () => 
     });
     const tracked = readdirSync(path.join(repoRoot, 'src/database/migrations')).filter((file) => /^\d{13}-.+\.ts$/.test(file)).sort();
     expect(paths).toEqual(tracked);
-    expect(paths).toHaveLength(38);
+    expect(paths).toHaveLength(39);
     const app = readFileSync(path.join(repoRoot, 'src/app.module.ts'), 'utf8');
     const runner = readFileSync(path.join(repoRoot, 'src/scripts/run-migrations.ts'), 'utf8');
     expect(app).toContain('migrations: migrationRegistry');
@@ -288,5 +288,15 @@ describe('Request rate counter schema boundary (source only)', () => {
     }
     expect(source).toContain('throw new Error');
     expect(source).not.toMatch(/\b(?:ip|address|email|user_id|account_id)\s+(?:text|inet|uuid)\b|GRANT\s|CREATE POLICY|DROP TABLE|DELETE FROM|UPDATE public\./i);
+  });
+});
+
+describe('Reset code attempt counter schema boundary (source only)', () => {
+  it('adds one non-null counter defaulting to 0, touches no other data, and fails rollback closed', () => {
+    const source = readFileSync(path.join(repoRoot, 'src/database/migrations/1700000000039-AddResetOtpFailedAttempts.ts'), 'utf8');
+    expect(source).toContain('ALTER TABLE public."user" ADD COLUMN IF NOT EXISTS reset_otp_failed_attempts integer NOT NULL DEFAULT 0');
+    expect(source).toContain('CHECK (reset_otp_failed_attempts >= 0)');
+    expect(source).toContain('throw new Error');
+    expect(source).not.toMatch(/DROP\s|DELETE FROM|UPDATE public\.|GRANT\s|CREATE POLICY/i);
   });
 });
