@@ -6,6 +6,7 @@ import { Repository } from 'typeorm';
 
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { verifyAccessToken } from '../../common/security/access-token';
+import { LimitRequests } from '../../common/security/request-rate-limit';
 import { ClaimsService } from '../claims/claims.service';
 import { User } from '../users/user.entity';
 import { AuthSessionsService } from '../auth/auth-sessions.service';
@@ -447,6 +448,7 @@ export class ItemsController {
       },
     },
   })
+  @LimitRequests('claim_complete')
   async collect(@Param('id') itemId: string, @Body() dto: CollectItemDto, @Req() req: any) {
     const user = req?.user;
     if (!user) throw new UnauthorizedException('Authenticated user context not found');

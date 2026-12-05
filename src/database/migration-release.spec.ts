@@ -227,7 +227,7 @@ describe('Migration release boundary (no database or migration imports)', () => 
     });
     const tracked = readdirSync(path.join(repoRoot, 'src/database/migrations')).filter((file) => /^\d{13}-.+\.ts$/.test(file)).sort();
     expect(paths).toEqual(tracked);
-    expect(paths).toHaveLength(36);
+    expect(paths).toHaveLength(38);
     const app = readFileSync(path.join(repoRoot, 'src/app.module.ts'), 'utf8');
     const runner = readFileSync(path.join(repoRoot, 'src/scripts/run-migrations.ts'), 'utf8');
     expect(app).toContain('migrations: migrationRegistry');
@@ -249,5 +249,44 @@ describe('Prepared lifecycle schema privacy and rollback boundary (source only)'
     expect(source).toContain('throw new Error');
     expect(source).not.toMatch(/GRANT\s|CREATE POLICY|auth\.uid\(|DROP TABLE|DELETE FROM|UPDATE found_item/i);
     expect(source).not.toMatch(/latitude|longitude|requester_ip/i);
+  });
+});
+
+describe('Handoff v2 schema boundary (source only)', () => {
+  it('stores only token and code digests, keeps tables private, and fails rollback closed', () => {
+    const source = readFileSync(path.join(repoRoot, 'src/database/migrations/1700000000037-CreateHandoffTokensAndCustodyEvents.ts'), 'utf8');
+    expect(source).toContain('CREATE TABLE public.handoff_token');
+    expect(source).toContain('CREATE TABLE public.item_custody_event');
+    expect(source).toContain('token_hash text NOT NULL UNIQUE');
+    expect(source).toContain('code_hash text NOT NULL');
+    expect(source).toMatch(/CREATE UNIQUE INDEX handoff_token_one_live_per_item[^;]*WHERE used_at IS NULL AND invalidated_at IS NULL/);
+    expect(source).toContain("CHECK (method IN ('qr', 'code', 'manual', 'scan'))");
+    for (const column of ['claim_id', 'donor_id', 'collector_id', 'shop_id']) {
+      expect(source).toContain(`CREATE INDEX handoff_token_${column} ON public.handoff_token (${column})`);
+    }
+    expect(source).toContain('ALTER TABLE public.handoff_token ENABLE ROW LEVEL SECURITY');
+    expect(source).toContain('ALTER TABLE public.item_custody_event ENABLE ROW LEVEL SECURITY');
+    expect(source).toContain('REVOKE ALL ON TABLE public.handoff_token FROM PUBLIC');
+    expect(source).toContain('REVOKE ALL ON TABLE public.item_custody_event FROM PUBLIC');
+    expect(source).toContain('throw new Error');
+    expect(source).not.toMatch(/\btoken\s+text\b|\bcode\s+text\b|GRANT\s|CREATE POLICY|DROP TABLE|DELETE FROM|UPDATE public\./i);
+  });
+});
+
+describe('Request rate counter schema boundary (source only)', () => {
+  it('stores only keyed digests, keeps the table private, and fails rollback closed', () => {
+    const source = readFileSync(path.join(repoRoot, 'src/database/migrations/1700000000038-CreateRequestRateCounters.ts'), 'utf8');
+    expect(source).toContain('CREATE TABLE public.request_rate_counter');
+    expect(source).toContain("operation text NOT NULL CHECK (operation ~ '^[a-z_]{1,32}$')");
+    expect(source).toContain("subject_kind text NOT NULL CHECK (subject_kind IN ('ip', 'account'))");
+    expect(source).toContain('subject_digest bytea NOT NULL CHECK (octet_length(subject_digest) = 32)');
+    expect(source).toContain('PRIMARY KEY (window_minute, operation, subject_kind, subject_digest)');
+    expect(source).toContain('ALTER TABLE public.request_rate_counter ENABLE ROW LEVEL SECURITY');
+    expect(source).toContain('REVOKE ALL ON TABLE public.request_rate_counter FROM PUBLIC');
+    for (const role of ['anon', 'authenticated', 'service_role']) {
+      expect(source).toContain(`REVOKE ALL ON TABLE public.request_rate_counter FROM ${role}`);
+    }
+    expect(source).toContain('throw new Error');
+    expect(source).not.toMatch(/\b(?:ip|address|email|user_id|account_id)\s+(?:text|inet|uuid)\b|GRANT\s|CREATE POLICY|DROP TABLE|DELETE FROM|UPDATE public\./i);
   });
 });
