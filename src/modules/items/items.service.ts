@@ -7,14 +7,16 @@ import { publicLocationPoint, validLocationPoint } from '../../common/utils/publ
 import { COMMUNITY_MEMBER_LABEL, publicFirstName } from '../../common/utils/public-name';
 import { safeFailure } from '../../common/utils/safe-log';
 import { Claim, ClaimStatus } from '../claims/claim.entity';
+import { isHandoffV2Enabled } from '../handoff/handoff-config';
 import { NotificationsService } from '../notifications/notifications.service';
-import { QrImageService } from '../qr/qr-image.service';
+import { QrImageService, itemQrContent } from '../qr/qr-image.service';
 import { UserReview } from '../reviews/user-review.entity';
 import { Shop } from '../shops/shop.entity';
 import { KycProfile, KycStatus } from '../users/kyc-profile.entity';
 import { User, UserStatus } from '../users/user.entity';
 
 import { Co2EstimationService } from './co2-estimation.service';
+import { selectDonorViewClaims } from './donor-claim-selection';
 import { groupDonorItemClaims } from './donor-item-claims';
 import { CreateItemDto, CreateItemImageDto } from './dto/create-item.dto';
 import { SearchItemsDto } from './dto/search-items.dto';
@@ -408,7 +410,7 @@ export class ItemsService {
       itemIds.length > 0
         ? await this.claims.find({ where: { item: { id: In(itemIds) } } })
         : [];
-    const claimMap = new Map<string, Claim>(claimRows.map((claim) => [claim.item.id, claim]));
+    const claimMap = selectDonorViewClaims(claimRows, isHandoffV2Enabled());
 
     const dropoffMap = await this.loadDropoffLocations(rows.map((item) => item.dropoffLocationId));
     // `claim` keeps the legacy single-claim choice (last row) while the handoff flag is off;
@@ -727,7 +729,10 @@ export class ItemsService {
     // Attempt to generate and upload a QR PNG to Cloudinary.
     // If it fails, fall back to a computed URL based on ITEM_QR_BASE_URL.
     try {
-      const uploadedUrl = await this.qrImage.generateAndUploadItemQrPng(saved.id);
+      const uploadedUrl = await this.qrImage.generateAndUploadItemQrPng(saved.id, {
+        pickupOption: saved.pickupOption,
+        dropoffLocationId: saved.dropoffLocationId,
+      });
       if (uploadedUrl) {
         saved.qrCodeUrl = uploadedUrl;
         await this.items.update(saved.id, { qrCodeUrl: saved.qrCodeUrl });
@@ -1047,6 +1052,7 @@ export class ItemsService {
     if (dto.deliveryPreferences !== undefined) {
       item.deliveryPreferences = dto.deliveryPreferences ? dto.deliveryPreferences : null;
     }
+    const previousQrContent = itemQrContent(item.id, { pickupOption: item.pickupOption, dropoffLocationId: item.dropoffLocationId });
     if (dto.dropoffLocationId !== undefined) {
       item.dropoffLocationId = dto.dropoffLocationId ?? null;
     }
@@ -1111,6 +1117,22 @@ export class ItemsService {
     }
 
     const saved = await this.items.save(item);
+
+    // Handoff v2: an exchange item's stored QR is the /handoff page until it gets a
+    // drop-off shop, which needs the item-id QR for shop intake (and back again).
+    // Only regenerates when the payload would change, so never while the flag is off.
+    const qrScope = { pickupOption: saved.pickupOption, dropoffLocationId: saved.dropoffLocationId ?? null };
+    if (itemQrContent(saved.id, qrScope) !== previousQrContent) {
+      try {
+        const uploadedUrl = await this.qrImage.generateAndUploadItemQrPng(saved.id, qrScope);
+        if (uploadedUrl) {
+          saved.qrCodeUrl = uploadedUrl;
+          await this.items.update(saved.id, { qrCodeUrl: uploadedUrl });
+        }
+      } catch (err) {
+        this.logger.warn(safeFailure('item_update_qr_regenerate', err));
+      }
+    }
 
     if (recalcCo2) {
       try {

@@ -5,7 +5,7 @@ import { DataSource } from 'typeorm';
 
 import { registeredMigrationNames } from '../../database/migration-registry';
 
-import { checkReadiness } from './readiness';
+import { checkReadiness, requiredMigrations } from './readiness';
 
 @ApiTags('health')
 @Controller('health')
@@ -13,9 +13,9 @@ export class ReadinessController {
   constructor(@InjectDataSource() private readonly database: DataSource) {}
 
   @Get('ready')
-  @ApiOperation({ summary: 'Readiness: database reachable and all migrations applied' })
+  @ApiOperation({ summary: 'Readiness: database reachable and all required migrations applied' })
   async ready() {
-    const ready = await checkReadiness((sql) => this.database.query(sql), registeredMigrationNames);
+    const ready = await checkReadiness((sql) => this.database.query(sql), requiredMigrations(registeredMigrationNames));
     // No detail in the body: this route is public.
     if (!ready) throw new ServiceUnavailableException('Not ready');
     return { ready: true };
