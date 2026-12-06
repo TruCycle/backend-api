@@ -292,10 +292,12 @@ describe('Request rate counter schema boundary (source only)', () => {
 });
 
 describe('Reset code attempt counter schema boundary (source only)', () => {
-  it('adds one non-null counter defaulting to 0, touches no other data, and fails rollback closed', () => {
+  it('adds a non-null count and a nullable window start, touches no other data, and fails rollback closed', () => {
     const source = readFileSync(path.join(repoRoot, 'src/database/migrations/1700000000039-AddResetOtpFailedAttempts.ts'), 'utf8');
     expect(source).toContain('ALTER TABLE public."user" ADD COLUMN IF NOT EXISTS reset_otp_failed_attempts integer NOT NULL DEFAULT 0');
     expect(source).toContain('CHECK (reset_otp_failed_attempts >= 0)');
+    expect(source).toContain('ALTER TABLE public."user" ADD COLUMN IF NOT EXISTS reset_otp_window_started_at timestamptz');
+    expect(source).not.toMatch(/reset_otp_window_started_at timestamptz NOT NULL/);
     expect(source).toContain('throw new Error');
     expect(source).not.toMatch(/DROP\s|DELETE FROM|UPDATE public\.|GRANT\s|CREATE POLICY/i);
   });
