@@ -93,10 +93,13 @@ export class FoundItemsController {
   }
 
   @Delete(':id/claim')
-  @HttpCode(204)
+  @HttpCode(200)
   @ApiOperation({ summary: 'Cancel interest in a found item' })
-  @ApiNoContentResponse({ description: 'Found item claim cancelled' })
-  async cancelClaim(@Req() req: any, @Param('id') id: string) {
+  @ApiOkResponse({
+    description: 'Found item claim cancelled; transitioned is true only when this request cancelled an active claim',
+    schema: { example: { status: 'success', message: 'OK', data: { transitioned: true } } },
+  })
+  async cancelClaim(@Req() req: any, @Param('id') id: string): Promise<{ transitioned: boolean }> {
     return this.foundItems.cancelClaim(req.user.id as string, id);
   }
 

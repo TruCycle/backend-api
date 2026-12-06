@@ -266,7 +266,7 @@ export class AuthController {
       example: {
         status: 'success',
         message: 'Email verified. Sign in to continue.',
-        data: { verified: true },
+        data: { verified: true, activated: true },
       },
     },
   })

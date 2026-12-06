@@ -300,6 +300,19 @@ describe('AuthService', () => {
     expect(res.tokens.refreshToken).toBe('new-refresh-token');
   });
 
+  it('reports activated only for the verification that turned a pending account active', async () => {
+    const row: any = { id: 'u1', email: 'a@b.com', status: UserStatus.PENDING };
+    (jwt.verifyAsync as jest.Mock).mockResolvedValue({ sub: 'u1', email: 'a@b.com', type: 'verify', exp: Math.floor(Date.now() / 1000) + 3600 });
+    userRepo.findOne.mockImplementation(async () => ({ ...row }));
+    userRepo.save.mockImplementation(async (x: any) => { Object.assign(row, x); return x; });
+
+    await expect(service.verifyUser('verify-token')).resolves.toEqual({ verified: true, activated: true });
+    expect(row.status).toBe(UserStatus.ACTIVE);
+    // Re-opening the link, a refresh or a retry finds the account already active.
+    await expect(service.verifyUser('verify-token')).resolves.toEqual({ verified: true, activated: false });
+    expect(userRepo.save).toHaveBeenCalledTimes(1);
+  });
+
   describe('partner self-signup (closed unless PARTNER_SELF_SIGNUP_ENABLED=true)', () => {
     const shop = { name: 'Corner Shop', address_line: '1 High St', postcode: 'E1 6AN' } as any;
     const previous = process.env.PARTNER_SELF_SIGNUP_ENABLED;

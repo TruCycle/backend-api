@@ -195,7 +195,8 @@ export class AuthService {
     // Welcome only on the first activation, after it has committed. Repeated links send nothing.
     if (outcome.activated) await this.sendWelcomeEmail(outcome.user);
     // Verification cannot mint sessions or replace a signed-in account.
-    return { verified: true as const };
+    // activated is true only for the request that turned a pending account active.
+    return { verified: true as const, activated: outcome.activated };
   }
 
   private googleClient?: OAuth2Client;

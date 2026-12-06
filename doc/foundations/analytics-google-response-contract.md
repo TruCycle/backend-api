@@ -20,7 +20,8 @@ response alone is insufficient proof of a new physical completion.
 Found status updates and cancellations add `transitioned: true` only after an
 actual change. Repeated terminal/status/cancel requests return false. The status
 reconfirmation path returns true after its existing locked change. Cancellation
-now returns this additive body from the controller; existing callers may ignore it.
+now responds 200 with this body instead of 204 No Content (a 204 drops the body);
+callers that ignore the body are unaffected, but anything asserting 204 must accept 200.
 Existing transaction/row-lock, notification and reward behaviour is preserved.
 
 Partner dropoff adds `transitioned: true` for pending_dropoff to awaiting_collection
@@ -41,3 +42,11 @@ already-completed outcomes, taken from the locked claim's item. Missing, nonfini
 or negative weight is null; real zero is preserved. No estimated/carbon weight is
 substituted. The consumer must retain completed/already_completed gating; these
 measurements alone are not evidence of a new collection. No new server event is sent.
+
+## Email activation metadata (A01)
+
+`POST /auth/verify` adds `data.activated`, true only for the request that moved a
+pending account to active. Re-opened links, refreshes and retries on an already
+active account return `verified: true` with `activated: false`. `verified` is
+unchanged. A consent-gated frontend may count `email_verified` only for literal
+true. Tests cover first/repeat at service and HTTP level.
