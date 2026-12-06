@@ -146,9 +146,14 @@ export class RequestRateLimiter {
     return undefined;
   }
 
+  // Keyed digest: the table never holds an address, account id or email.
+  digest(operation: string, scope: 'ip' | 'account', subject: string): Buffer {
+    if (!this.key) throw new Error('Request rate limits are off');
+    return createHmac('sha256', this.key).update(`${operation}:${scope}:${subject}`).digest();
+  }
+
   private async consumeOne(operation: RequestRateOperation, scope: 'ip' | 'account', subject: string, limit: number, mode: FailureMode) {
-    // Keyed digest: the table never holds an address or account id.
-    const digest = createHmac('sha256', this.key!).update(`${operation}:${scope}:${subject}`).digest();
+    const digest = this.digest(operation, scope, subject);
     let result: { allowed?: unknown; retry_after?: unknown } | undefined;
     try {
       result = (await this.database?.query(consumeStatement, [operation, scope, digest, limit]))?.[0];
