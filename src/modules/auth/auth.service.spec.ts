@@ -14,6 +14,7 @@ import { KycProfile } from '../users/kyc-profile.entity';
 
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
+import { AuthResetEmailLimiter } from './auth-rate-limit.guard';
 import { AuthSessionsService } from './auth-sessions.service';
 import { ItemGeocodingService } from '../items/item-geocoding.service';
 import type { EntityManager } from 'typeorm';
@@ -226,6 +227,7 @@ describe('AuthService', () => {
 
     const res = await service.loginWithGoogle('a-valid-looking-google-id-token');
     expect(res.user.email).toBe('new@gmail.com');
+    expect(res.is_new_user).toBe(true);
     expect(res.tokens.accessToken).toBe('jwt-token');
     expect(userRepo.save).toHaveBeenCalled();
   });
@@ -249,6 +251,7 @@ describe('AuthService', () => {
 
     const res = await service.loginWithGoogle('a-valid-looking-google-id-token');
     expect(res.user.email).toBe('existing@example.com');
+    expect(res.is_new_user).toBe(false);
     expect(existing.googleId).toBe('google-999');
   });
 
@@ -321,6 +324,20 @@ describe('AuthService', () => {
       delete process.env.PARTNER_SELF_SIGNUP_ENABLED;
       await expect(service.upgradeToPartner({ sub: 'u1' }, shop)).rejects.toBeInstanceOf(ForbiddenException);
       expect(userRoleRepo.save).not.toHaveBeenCalled();
+    });
+  });
+});
+
+
+describe('Google response contract for consent-gated frontend analytics', () => {
+  it.each([true, false])('preserves confirmed is_new_user=%s without adding server tracking', async isNew => {
+    const user = { id: 'synthetic-user' };
+    const tokens = { accessToken: 'synthetic-access' };
+    const auth = { loginWithGoogle: jest.fn().mockResolvedValue({ user, tokens, is_new_user: isNew }) };
+    // Exercise response projection directly; routing/guards have separate coverage.
+    const controller = new AuthController(auth as unknown as AuthService, new AuthResetEmailLimiter());
+    await expect(controller.googleLogin({ id_token: 'synthetic-id-token' })).resolves.toEqual({
+      status: 'success', message: 'Login successful.', data: { user, tokens, is_new_user: isNew },
     });
   });
 });

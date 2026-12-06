@@ -279,7 +279,7 @@ export class AuthService {
     }
     const tokens = await this.sessions.create(user.id, { googleId });
     if (created) await this.sendWelcomeEmail(user);
-    return { user: await this.findUserWithRoles(user.id), tokens };
+    return { user: await this.findUserWithRoles(user.id), tokens, is_new_user: created };
   }
 
   private async updateGoogleAccount(manager: EntityManager, user: User, googleId: string,
