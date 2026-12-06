@@ -28,6 +28,12 @@ import { PARTNER_BY_APPROVAL_MESSAGE, partnerSelfSignupEnabled } from './partner
 import { ItemGeocodingService } from '../items/item-geocoding.service';
 import { USER_SELECT_WITH_CREDENTIALS } from '../users/user-credentials';
 
+// Reset-code checks allowed per account in a 24-hour window that starts at the
+// first one (SEC-TC-REL-04). A new code does not reset the count; a successful
+// reset does. At the limit every check is refused, even with the right code.
+const RESET_OTP_MAX_CHECKS = 10;
+const RESET_OTP_CHECK_WINDOW_MS = 24 * 60 * 60_000;
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
@@ -477,6 +483,10 @@ export class AuthService {
       throw new UnauthorizedException('Invalid or expired OTP');
     }
     const acceptedOtpHash = user.resetOtpHash;
+    // Spend one check before comparing, so a parallel burst gets no more than the budget.
+    if (!(await this.spendResetCodeCheck(user.id))) {
+      throw new UnauthorizedException('Invalid or expired OTP');
+    }
     const otpValid = await this.passwordService.compare(normalizedOtp, acceptedOtpHash);
     if (!otpValid) {
       throw new UnauthorizedException('Invalid or expired OTP');
@@ -489,6 +499,7 @@ export class AuthService {
       if (!locked || locked.email !== normalizedEmail || locked.status === UserStatus.DELETED || locked.status === UserStatus.SUSPENDED || locked.resetOtpHash !== acceptedOtpHash ||
           !locked.resetOtpExpiresAt || new Date(locked.resetOtpExpiresAt).getTime() <= Date.now()) throw new UnauthorizedException('Invalid or expired OTP');
       locked.passwordHash = hash; locked.resetOtpHash = null; locked.resetOtpExpiresAt = null;
+      locked.resetOtpFailedAttempts = 0; locked.resetOtpWindowStartedAt = null;
       await users.save(locked);
       await this.sessions.revokeAllInTransaction(manager, locked.id);
       await this.authEmailOutbox?.discard(manager, locked.id, 'password_reset');
@@ -508,6 +519,27 @@ export class AuthService {
     } catch {
       // Non-fatal if email fails
     }
+  }
+
+  // Counts one reset-code check against the account under the row lock, and
+  // returns false when the account has used its budget for the current window.
+  // Every check counts until it succeeds; a successful reset clears the count.
+  private async spendResetCodeCheck(userId: string): Promise<boolean> {
+    return this.users.manager.transaction(async manager => {
+      const users = manager.getRepository(User);
+      const locked = await users.findOne({ where: { id: userId }, select: USER_SELECT_WITH_CREDENTIALS, loadEagerRelations: false, lock: { mode: 'pessimistic_write' } });
+      if (!locked) return false;
+      const now = Date.now();
+      const started = locked.resetOtpWindowStartedAt ? new Date(locked.resetOtpWindowStartedAt).getTime() : NaN;
+      if (!Number.isFinite(started) || started <= now - RESET_OTP_CHECK_WINDOW_MS) {
+        await users.update(locked.id, { resetOtpFailedAttempts: 1, resetOtpWindowStartedAt: new Date(now) });
+        return true;
+      }
+      const checks = locked.resetOtpFailedAttempts ?? 0;
+      if (checks >= RESET_OTP_MAX_CHECKS) return false;
+      await users.update(locked.id, { resetOtpFailedAttempts: checks + 1 });
+      return true;
+    });
   }
 
   private passwordResetLoginUrl(): string | undefined {
