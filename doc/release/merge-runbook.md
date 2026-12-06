@@ -183,4 +183,35 @@ GitHub did not start the `pull_request` CI run for `6ce3e61`, a docs-only commit
   - To restore item-id images, regenerate them with the flag off, or call `generateAndUploadItemQrPng(itemId)` without an item scope.
 - **037 was edited in place before release.** Production is at 036, so it has never run any version of 037. Any staging or rehearsal database that applied an earlier 037 must be reset (restored to 036) and re-migrated before the flag is turned on there.
 
+### Manual confirm path and the custody log
+
+An item can be handed over in three ways. The donor shows a QR code, or reads out a typed code, or one party confirms by hand.
+
+**Why the manual path exists.** Phones fail, cameras fail, and some people cannot use a QR code. The manual path lets the handoff finish anyway. It is the same `POST /items/:id/collect` used before handoff v2. It needs no token or code from the donor. In the app, the collector taps "Confirm collection", then "I have received this item".
+
+**Who can confirm by hand.** All of these checks run in `completeClaimOutManual` before anything changes:
+
+- The caller must be signed in and their account must be active.
+- The claim must be approved. A pending, rejected or cancelled claim is refused.
+- The caller must be the donor, or the approved collector for this item. A collector who is not the one the item is reserved for is refused.
+- Staff can also confirm: admins, facility staff, and a partner who owns the item's drop-off shop. A partner never confirms an exchange as staff.
+- For a drop-off item, the `shop_id` sent must match the item's drop-off shop.
+- A second confirm returns `already_completed`. It does not repeat rewards or notifications.
+
+**What is logged.** While `HANDOFF_V2_ENABLED` is on, every completion writes one row to `item_custody_event`, in the same transaction:
+
+- `method` is `qr` (QR code scanned), `code` (typed code), `manual` (confirmed by hand) or `scan` (shop intake scan).
+- `confirmed_by` is the account that confirmed. For a manual confirm this is the donor, the collector or staff.
+- `shop_id` is set only when the item's drop-off shop is an existing shop. Otherwise it is null. A drop-off id that is not a shop no longer makes completion fail with a 500.
+- `created_at` is the time of the handoff.
+
+While the flag is off, nothing is written, because 037 may not be applied yet.
+
+**What the API returns (R3A-05).** Both sides see how and when the handoff happened:
+
+- Donor, `GET /items/me/listed`: `claim.handoff_method` and `claims[].handoff_method`, next to the existing `completed_at`.
+- Collector, `GET /items/me/collected`: `claim_handoff_method`, next to the existing `claim_completed_at`.
+
+The value is `qr`, `code`, `manual`, `scan` or null. It is null for a claim that is not complete, for a completion made while the flag was off, and always while the flag is off.
+
 **Stored QR images:** `src/scripts/regenerate-item-qr-images.ts` is optional. It is not part of the deploy and must only be run after F3 is live, with `--frontend-live`. Keep the rollback CSV it writes. To roll an item back, regenerate it with the flag off, or call `generateAndUploadItemQrPng(itemId)` without an item scope, then restore `qr_code_url` to the CSV's `old_url`.
