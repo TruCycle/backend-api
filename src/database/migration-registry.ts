@@ -34,6 +34,8 @@ import { CreatePrivateMessageAttachments1700000000033 } from './migrations/17000
 import { AllowRefreshRateCounter1700000000034 } from './migrations/1700000000034-AllowRefreshRateCounter';
 import { CreateAuthEmailOutbox1700000000035 } from './migrations/1700000000035-CreateAuthEmailOutbox';
 import { BackfillMessageReadReceipts1700000000036 } from './migrations/1700000000036-BackfillMessageReadReceipts';
+import { CreateHandoffTokensAndCustodyEvents1700000000037 } from './migrations/1700000000037-CreateHandoffTokensAndCustodyEvents';
+import { CreateRequestRateCounters1700000000038 } from './migrations/1700000000038-CreateRequestRateCounters';
 
 // Complete ordered history. Registration never authorises automatic execution.
 export const migrationRegistry = [
@@ -73,6 +75,8 @@ export const migrationRegistry = [
   AllowRefreshRateCounter1700000000034,
   CreateAuthEmailOutbox1700000000035,
   BackfillMessageReadReceipts1700000000036,
+  CreateHandoffTokensAndCustodyEvents1700000000037,
+  CreateRequestRateCounters1700000000038,
 ];
 
 export const registeredMigrationNames = migrationRegistry.map((migration) => migration.name);

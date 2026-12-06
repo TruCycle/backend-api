@@ -30,6 +30,7 @@ import {
 } from '@nestjs/swagger';
 
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { LimitRequests } from '../../common/security/request-rate-limit';
 import { SkipResponseEnvelope } from '../../common/decorators/skip-response-envelope.decorator';
 
 import { CreateRoomDto } from './dto/create-room.dto';
@@ -268,6 +269,7 @@ export class MessagesController {
   @ApiOperation({ summary: 'Persist a direct text message; reuse its client UUID for an exact retry' })
   @ApiBody({ type: DirectMessageDto })
   @ApiOkResponse({ description: 'Persisted sender view; not a recipient delivery or read receipt' })
+  @LimitRequests('message_send')
   async sendDirectMessage(
     @Req() req: any,
     @Param('roomId', ParseUUIDPipe) roomId: string,
@@ -311,6 +313,7 @@ export class MessagesController {
       },
     },
   })
+  @LimitRequests('message_send')
   async sendGeneralMessage(
     @Req() req: any,
     @Param('roomId', ParseUUIDPipe) roomId: string,

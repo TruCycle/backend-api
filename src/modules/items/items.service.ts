@@ -7,14 +7,17 @@ import { publicLocationPoint, validLocationPoint } from '../../common/utils/publ
 import { COMMUNITY_MEMBER_LABEL, publicFirstName } from '../../common/utils/public-name';
 import { safeFailure } from '../../common/utils/safe-log';
 import { Claim, ClaimStatus } from '../claims/claim.entity';
+import { CustodyMethod, fetchHandoffMethods, handoffMethodKey } from '../claims/custody-events.util';
+import { isHandoffV2Enabled } from '../handoff/handoff-config';
 import { NotificationsService } from '../notifications/notifications.service';
-import { QrImageService } from '../qr/qr-image.service';
+import { QrImageService, itemQrContent } from '../qr/qr-image.service';
 import { UserReview } from '../reviews/user-review.entity';
 import { Shop } from '../shops/shop.entity';
 import { KycProfile, KycStatus } from '../users/kyc-profile.entity';
 import { User, UserStatus } from '../users/user.entity';
 
 import { Co2EstimationService } from './co2-estimation.service';
+import { selectDonorViewClaims } from './donor-claim-selection';
 import { groupDonorItemClaims } from './donor-item-claims';
 import { CreateItemDto, CreateItemImageDto } from './dto/create-item.dto';
 import { SearchItemsDto } from './dto/search-items.dto';
@@ -408,13 +411,14 @@ export class ItemsService {
       itemIds.length > 0
         ? await this.claims.find({ where: { item: { id: In(itemIds) } } })
         : [];
-    const claimMap = new Map<string, Claim>(claimRows.map((claim) => [claim.item.id, claim]));
+    const claimMap = selectDonorViewClaims(claimRows, isHandoffV2Enabled());
 
     const dropoffMap = await this.loadDropoffLocations(rows.map((item) => item.dropoffLocationId));
     // `claim` keeps the legacy single-claim choice (last row) while the handoff flag is off;
     // `claims` lists every claim (SEC-TC-REL-08). With the flag on, `claim` may differ from
     // claims[0] when no claim is approved.
     const claimsByItem = groupDonorItemClaims(claimRows);
+    const handoffMethods = await this.loadHandoffMethods(claimRows);
 
     const items = rows.map((item) => {
       const claim = claimMap.get(item.id);
@@ -462,8 +466,8 @@ export class ItemsService {
         },
         dropoff_location: dropoffMap.get(this.sanitizeShopId(item.dropoffLocationId)) ?? null,
         created_at: this.formatDate(item.createdAt),
-        claim: claim ? this.donorClaimSummary(claim) : null,
-        claims: (claimsByItem.get(item.id) ?? []).map((entry) => this.donorClaimSummary(entry)),
+        claim: claim ? this.donorClaimSummary(claim, handoffMethods) : null,
+        claims: (claimsByItem.get(item.id) ?? []).map((entry) => this.donorClaimSummary(entry, handoffMethods)),
         reward: rewardAmount,
         reward_currency: rewardCurrency,
       };
@@ -529,6 +533,7 @@ export class ItemsService {
     const ownerMap = new Map(ownerPairs);
 
     const dropoffMap = await this.loadDropoffLocations(claims.map((claim) => claim.item?.dropoffLocationId));
+    const handoffMethods = await this.loadHandoffMethods(claims);
 
     const items = claims.map((claim) => {
       const item = claim.item;
@@ -546,6 +551,7 @@ export class ItemsService {
         claim_created_at: this.formatDate(claim.createdAt),
         claim_approved_at: this.formatDate(claim.approvedAt),
         claim_completed_at: this.formatDate(claim.completedAt),
+        claim_handoff_method: this.handoffMethodFor(claim, handoffMethods),
         reward: rewardAmount,
         reward_currency: rewardCurrency,
         item: item
@@ -727,7 +733,10 @@ export class ItemsService {
     // Attempt to generate and upload a QR PNG to Cloudinary.
     // If it fails, fall back to a computed URL based on ITEM_QR_BASE_URL.
     try {
-      const uploadedUrl = await this.qrImage.generateAndUploadItemQrPng(saved.id);
+      const uploadedUrl = await this.qrImage.generateAndUploadItemQrPng(saved.id, {
+        pickupOption: saved.pickupOption,
+        dropoffLocationId: saved.dropoffLocationId,
+      });
       if (uploadedUrl) {
         saved.qrCodeUrl = uploadedUrl;
         await this.items.update(saved.id, { qrCodeUrl: saved.qrCodeUrl });
@@ -848,14 +857,39 @@ export class ItemsService {
     };
   }
 
+  /**
+   * R3A-05: how each completed claim was handed over (qr, code, manual or scan),
+   * from item_custody_event. Empty while HANDOFF_V2_ENABLED is off, because
+   * migration 037 may not be applied then; a failed read hides the method only.
+   */
+  private async loadHandoffMethods(claims: Claim[]): Promise<Map<string, CustodyMethod>> {
+    if (!isHandoffV2Enabled()) return new Map();
+    const itemIds = claims
+      .filter((claim) => claim.status === ClaimStatus.COMPLETE && claim.collector?.id && claim.item?.id)
+      .map((claim) => claim.item.id);
+    if (itemIds.length === 0) return new Map();
+    try {
+      return await fetchHandoffMethods(this.items, itemIds);
+    } catch (err) {
+      this.logger.warn(safeFailure('item_handoff_method', err));
+      return new Map();
+    }
+  }
+
+  private handoffMethodFor(claim: Claim, methods: Map<string, CustodyMethod>): CustodyMethod | null {
+    if (claim.status !== ClaimStatus.COMPLETE || !claim.item?.id || !claim.collector?.id) return null;
+    return methods.get(handoffMethodKey(claim.item.id, claim.collector.id)) ?? null;
+  }
+
   /** The claim fields a donor sees on their own listings; no collector contact details. */
-  private donorClaimSummary(claim: Claim) {
+  private donorClaimSummary(claim: Claim, handoffMethods: Map<string, CustodyMethod> = new Map()) {
     const collector = claim.collector;
     return {
       id: claim.id,
       status: claim.status,
       approved_at: this.formatDate(claim.approvedAt),
       completed_at: this.formatDate(claim.completedAt),
+      handoff_method: this.handoffMethodFor(claim, handoffMethods),
       collector: collector
         ? {
           id: collector.id,
@@ -1047,6 +1081,7 @@ export class ItemsService {
     if (dto.deliveryPreferences !== undefined) {
       item.deliveryPreferences = dto.deliveryPreferences ? dto.deliveryPreferences : null;
     }
+    const previousQrContent = itemQrContent(item.id, { pickupOption: item.pickupOption, dropoffLocationId: item.dropoffLocationId });
     if (dto.dropoffLocationId !== undefined) {
       item.dropoffLocationId = dto.dropoffLocationId ?? null;
     }
@@ -1111,6 +1146,22 @@ export class ItemsService {
     }
 
     const saved = await this.items.save(item);
+
+    // Handoff v2: an exchange item's stored QR is the /handoff page until it gets a
+    // drop-off shop, which needs the item-id QR for shop intake (and back again).
+    // Only regenerates when the payload would change, so never while the flag is off.
+    const qrScope = { pickupOption: saved.pickupOption, dropoffLocationId: saved.dropoffLocationId ?? null };
+    if (itemQrContent(saved.id, qrScope) !== previousQrContent) {
+      try {
+        const uploadedUrl = await this.qrImage.generateAndUploadItemQrPng(saved.id, qrScope);
+        if (uploadedUrl) {
+          saved.qrCodeUrl = uploadedUrl;
+          await this.items.update(saved.id, { qrCodeUrl: uploadedUrl });
+        }
+      } catch (err) {
+        this.logger.warn(safeFailure('item_update_qr_regenerate', err));
+      }
+    }
 
     if (recalcCo2) {
       try {
