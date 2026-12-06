@@ -64,6 +64,7 @@ const reviewedTests = [
   'src/modules/qr/qr-image-content.spec.ts',
   'src/modules/items/items-qr-scope-update.spec.ts',
   'src/modules/items/items-donor-all-claims.spec.ts',
+  'src/modules/items/items-handoff-method.spec.ts',
   'src/modules/reviews/reviews-integrity.spec.ts',
   'src/scripts/reset-credentials.spec.ts',
   'src/scripts/notify-credential-reset.spec.ts',

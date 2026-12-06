@@ -18,7 +18,7 @@ import { userHasRole } from '../users/role.utils';
 import { User, UserStatus } from '../users/user.entity';
 
 import { Claim, ClaimStatus } from './claim.entity';
-import { recordCustodyEvent } from './custody-events.util';
+import { recordCustodyEvent, resolveCustodyShopId } from './custody-events.util';
 import { NotificationsService } from '../notifications/notifications.service';
 import { Shop } from '../shops/shop.entity';
 import { RewardsService } from '../rewards/rewards.service';
@@ -294,14 +294,15 @@ export class ClaimsService {
 
       const { response, completedClaim: completed } = await this.applyCompletion(manager, claim, shopId);
       if (completed && isHandoffV2Enabled()) {
-        // Custody record for the partner scan path; shop recorded only when it is the bound drop-off shop.
+        // Custody record for the partner scan path; shop recorded only when it is the
+        // bound drop-off shop and an existing shop row (shop_id is a foreign key).
         await recordCustodyEvent(manager, {
           itemId: claim.item.id,
           donorId: claim.item?.donor?.id ?? null,
           collectorId: claim.collector?.id ?? null,
           confirmedBy: actor.id,
           method: 'scan',
-          shopId: expectedShopId ? claim.item.dropoffLocationId ?? null : null,
+          shopId: expectedShopId ? await resolveCustodyShopId(manager, claim.item.dropoffLocationId) : null,
         });
       }
       return response;
@@ -397,15 +398,16 @@ export class ClaimsService {
       const scanShopId = providedShopId || null;
       const { response, completedClaim: completed } = await this.applyCompletion(manager, claim, scanShopId);
       if (completed && isHandoffV2Enabled()) {
-        // Custody record for the manual path. Only the bound drop-off shop is
-        // recorded: an unbound shop_id is free text and is not a shop reference.
+        // Custody record for the manual path (no QR, no typed code). Only the bound
+        // drop-off shop is recorded, and only when it is an existing shop row: an
+        // unbound shop_id is free text and is not a shop reference.
         await recordCustodyEvent(manager, {
           itemId: claim.item.id,
           donorId: donorId ?? null,
           collectorId: claim.collector?.id ?? null,
           confirmedBy: actor.id,
           method: 'manual',
-          shopId: expectedShopId ? claim.item.dropoffLocationId ?? null : null,
+          shopId: expectedShopId ? await resolveCustodyShopId(manager, claim.item.dropoffLocationId) : null,
         });
       }
       return response;
