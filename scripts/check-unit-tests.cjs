@@ -31,6 +31,7 @@ const reviewedTests = [
   'src/modules/notifications/email.service.spec.ts',
   'src/modules/health/readiness.spec.ts',
   'src/modules/qr/qr-scan.dto.spec.ts',
+  'src/modules/qr/qr-dropoff-transition.spec.ts',
   'src/common/security/http-exposure.spec.ts',
   'src/modules/auth/activation-recovery.spec.ts',
   'src/modules/found-items/found-items-identity-privacy.spec.ts',

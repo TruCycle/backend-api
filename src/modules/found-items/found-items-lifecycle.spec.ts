@@ -72,8 +72,8 @@ describe('Found-item lifecycle (isolated repositories and providers)', () => {
   });
 
   it('sequential pickup retry emits rewards and public events once', async () => {
-    await service.updateStatus('owner', item.id, { status: FoundItemStatus.PICKED_UP });
-    await service.updateStatus('owner', item.id, { status: FoundItemStatus.PICKED_UP });
+    expect((await service.updateStatus('owner', item.id, { status: FoundItemStatus.PICKED_UP })).transitioned).toBe(true);
+    expect((await service.updateStatus('owner', item.id, { status: FoundItemStatus.PICKED_UP })).transitioned).toBe(false);
     expect(gamification.recordFoundItemPickedUp).toHaveBeenCalledTimes(1);
     expect(gamification.recordFoundItemPickedUp).toHaveBeenCalledWith(expect.anything(), 'owner', item.id, item.closedAt);
     expect(gateway.broadcastRescue).toHaveBeenCalledTimes(1);
@@ -119,7 +119,8 @@ describe('Found-item lifecycle (isolated repositories and providers)', () => {
   });
   it('cancellation never unconditionally reopens a closed spot', async () => {
     item.status = FoundItemStatus.REPORTED;
-    await service.cancelClaim('claimer', item.id);
+    expect((await service.cancelClaim('claimer', item.id)).transitioned).toBe(true);
+    expect((await service.cancelClaim('claimer', item.id)).transitioned).toBe(false);
     expect(items.update).toHaveBeenCalledWith({ id: item.id, status: FoundItemStatus.CLAIMED }, { status: FoundItemStatus.AVAILABLE });
   });
   it('acknowledged claims keep a claimed spot reserved', async () => {

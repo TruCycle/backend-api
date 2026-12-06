@@ -12,6 +12,24 @@ malformed responses must not be interpreted as a new user. Existing consumers ca
 ignore this additive field. Independent integration review and exact release
 approval are required before deployment; this proposal is not A05 acceptance.
 
-Other transition contracts (found status/cancellation and repeated partner dropoff)
-remain separate unfinished work. A successful HTTP response alone is insufficient
-proof of a new physical completion.
+The transition metadata below complements the Google contract. A successful HTTP
+response alone is insufficient proof of a new physical completion.
+
+## First-transition metadata (A01 coordination)
+
+Found status updates and cancellations add `transitioned: true` only after an
+actual change. Repeated terminal/status/cancel requests return false. The status
+reconfirmation path returns true after its existing locked change. Cancellation
+now returns this additive body from the controller; existing callers may ignore it.
+Existing transaction/row-lock, notification and reward behaviour is preserved.
+
+Partner dropoff adds `transitioned: true` for pending_dropoff to awaiting_collection
+(or a rejection), and false for repeated acceptance of an already awaiting item.
+The frontend counts only accepted+true, so rejection is never a dropoff analytics
+success. Existing accepted retry/scan-history semantics remain unchanged. No claim
+of total retry idempotency is made: existing scan records/alerts may still repeat.
+
+These flags are response metadata, not server analytics. Tests cover sequential
+first/repeat outcomes under the existing pessimistic-lock path. They do not replace
+real database concurrency, physical handoff, hosted acceptance or independent
+review. No database schema/provider/release configuration is changed.

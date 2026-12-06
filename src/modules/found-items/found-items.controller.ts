@@ -97,7 +97,7 @@ export class FoundItemsController {
   @ApiOperation({ summary: 'Cancel interest in a found item' })
   @ApiNoContentResponse({ description: 'Found item claim cancelled' })
   async cancelClaim(@Req() req: any, @Param('id') id: string) {
-    await this.foundItems.cancelClaim(req.user.id as string, id);
+    return this.foundItems.cancelClaim(req.user.id as string, id);
   }
 
   @Post(':id/report')
