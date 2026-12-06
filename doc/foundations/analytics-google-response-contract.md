@@ -33,3 +33,11 @@ These flags are response metadata, not server analytics. Tests cover sequential
 first/repeat outcomes under the existing pessimistic-lock path. They do not replace
 real database concurrency, physical handoff, hosted acceptance or independent
 review. No database schema/provider/release configuration is changed.
+
+## Confirmed collection measurements (A05)
+
+Manual and QR claim completion return `category` and `weight_kg` on first and
+already-completed outcomes, taken from the locked claim's item. Missing, nonfinite
+or negative weight is null; real zero is preserved. No estimated/carbon weight is
+substituted. The consumer must retain completed/already_completed gating; these
+measurements alone are not evidence of a new collection. No new server event is sent.
