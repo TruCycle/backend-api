@@ -451,6 +451,7 @@ export class ClaimsService {
           status: claim.status,
           scan_type: ScanType.CLAIM_OUT,
           scan_result: 'already_completed',
+          ...completionItemMetrics(claim.item),
           completed_at: completedAt.toISOString(),
           scan_events: events,
           completedClaim: null,
@@ -492,6 +493,7 @@ export class ClaimsService {
         status: claim.status,
         scan_type: ScanType.CLAIM_OUT,
         scan_result: 'completed',
+        ...completionItemMetrics(claim.item),
         completed_at: completionDate.toISOString(),
         scan_events: events,
         completedClaim: claim,
@@ -608,4 +610,12 @@ export class ClaimsService {
       // Notification failures do not change an already committed collection.
     }
   }
+}
+
+
+function completionItemMetrics(item: Item): { category: string | null; weight_kg: number | null } {
+  return {
+    category: typeof item.category === 'string' ? item.category : null,
+    weight_kg: typeof item.weightKg === 'number' && Number.isFinite(item.weightKg) && item.weightKg >= 0 ? item.weightKg : null,
+  };
 }

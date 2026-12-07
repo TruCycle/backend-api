@@ -1,5 +1,11 @@
 # Foundations pack (Track I)
 
+**Current-state supplement (5 December 2026):** read
+[`platform-recovery-evidence.md`](platform-recovery-evidence.md) before executing
+the older S02 provisioning checklist. Railway staging now exists on Postgres; the
+supplement records current service health, the volume-backup gap and gated recovery
+evidence still required. The plans below are not a current account inventory.
+
 **Owner:** Ade. **Status:** documents only, plus one draft code PR for the Vision Worker. Nothing has been deployed. No account, provider, secret or database has been changed.
 
 | Item | Document | What it is |
@@ -9,6 +15,7 @@
 | S23 | [TruCycle/web-frontend#28](https://github.com/TruCycle/web-frontend/pull/28) (draft) | The bearer-secret check was already on `main`. The PR adds the per-IP rate limit and the tests. |
 | S05 | [`s05-account-deletion.md`](s05-account-deletion.md) | Design for deleting and erasing an account (tombstone approach) |
 | S06 | [`s06-signup-consent.md`](s06-signup-consent.md) | Design for the sign-up terms checkbox |
+| D9 | [`database-hardening-decision.md`](database-hardening-decision.md) | Runtime-role recommendation, PostGIS preflight, staging gates and rollback; no SQL applied |
 | RLS | [`rls-options.md`](rls-options.md) | The public tables, their RLS state, the options, and the recommendation |
 
 **Caveat.** The dashboard menu paths (Supabase, Railway, Cloudflare, Cloudinary) and the dump/restore commands were written from the repositories and the documented production facts. They were not checked against the live consoles or rehearsed. If a menu has moved, follow the intent of the step.
@@ -35,7 +42,7 @@ Every numbered step below is something **Ade does himself**; each starts with **
 10. **Ade: rotate the production DB password**, with Railway `DB_PASS` in the same minute. Do it now if the old staging service held it; otherwise in a quiet window. ([S01 R2](s01-secrets-register.md#procedure-r2-supabase-db-password-with-railway-db_pass-in-the-same-minute-ade))
 11. **Ade: rotate `JWT_SECRET`** (`openssl rand -hex 64`), which logs everyone out. If the release window is still open, do it there, since the release logs everyone out anyway. If the release is already live, announce a forced re-login and pick a quiet time. ([S01 R3](s01-secrets-register.md#procedure-r3-jwt_secret-ade))
 12. **Ade: deploy the Vision Worker** (#28) to production with the same `VISION_WORKER_SECRET` the API holds; R15 applies only if the released API is not yet live. ([S01 R4](s01-secrets-register.md#procedure-r4-vision_worker_secret-ade))
-13. **Developer, then Ade: RLS deny-by-default on the older tables.** A developer writes migration 037; Ade applies it to staging, then production, confirms the Data API is still off, and rotates the Supabase API keys. ([RLS §5](rls-options.md#5-recommendation-a-and-b-together))
+13. **Developer, then Ade: RLS deny-by-default on the older tables.** A developer requests a migration number from integration (037 and 038 belong to Release 3), then writes the reviewed migration; Ade applies it to staging, then production, confirms the Data API is still off, and rotates the Supabase API keys. ([RLS §5](rls-options.md#5-recommendation-a-and-b-together))
 14. **Ade: retire the old Railway staging service** after a 7-day soak, and rotate anything it shared. ([S02 step 9](s02-isolated-staging.md#step-9-retire-the-old-railway-staging-service-ade))
 15. **Ade: rotate the remaining keys** (Brevo, Resend, Climatiq, the HMAC keys) and the platform tokens, and turn on MFA everywhere. ([S01 §5](s01-secrets-register.md#5-rotation-order))
 16. **Ade: send S05 and S06 for legal review**, then brief a developer to build them (each needs an additive migration, staging first).

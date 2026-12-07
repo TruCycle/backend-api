@@ -446,3 +446,19 @@ describe('Partner completion is limited to drop-offs at the partner’s own shop
     },
   );
 });
+
+
+describe('Completion response measurement coverage', () => {
+  it.each([0, 2.5, null])('manual completion preserves actual weight %s and category on first/retry', async weight => {
+    const { service, item } = approvedExchange();
+    item.category = 'furniture'; item.weightKg = weight;
+    const first = await service.completeClaimOutManual(auth('collector'), item.id);
+    const repeat = await service.completeClaimOutManual(auth('collector'), item.id);
+    expect(first).toMatchObject({ category: 'furniture', weight_kg: weight, scan_result: 'completed' });
+    expect(repeat).toMatchObject({ category: 'furniture', weight_kg: weight, scan_result: 'already_completed' });
+  });
+  it('does not invent a weight for invalid stored measurements', async () => {
+    const { service, item } = approvedExchange(); item.weightKg = -1;
+    expect(await service.completeClaimOutManual(auth('collector'), item.id)).toMatchObject({ weight_kg: null });
+  });
+});
