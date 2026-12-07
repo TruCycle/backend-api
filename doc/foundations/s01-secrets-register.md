@@ -1,10 +1,19 @@
 # S01: Secrets register
 
-**Owner of every secret:** Ade, unless a row says otherwise. **Status:** register and procedures only. Nothing has been rotated or changed, and no value appears anywhere in this file.
+**Owner of every secret:** Ade, unless a row says otherwise. **Status:** register and procedures. No value appears anywhere in this file. What has been done is listed in [Progress](#progress).
 
 Sources: the variable names were collected by grepping `backend-api` `src/` and `.env.example`, `web-frontend` `src/`, `.env.example`, `workers/` and `scripts/build-staging.mjs` (state of `main`, 2 Dec 2026). Platform credentials (dashboard logins, API tokens) are added from the production facts.
 
 **Secret** means disclosure lets someone act as TruCycle or read user data. **Config** means it is safe to see, though some config is still not meant to be published.
+
+## Progress
+
+| Date | What | Done by |
+|---|---|---|
+| 3 Dec 2026 | `JWT_SECRET` rotated on production after the credential reset (`doc/release/credential-reset.md`, Record) | Ade |
+| 4 Dec 2026 | Database TLS on in production: `DB_SSL=true` with `DB_SSL_CA` (`doc/release/db-tls.md`, Record) | Ade |
+| 4 Dec 2026 | R1 step 2, in part: `VITE_CLOUDINARY_API_SECRET` deleted from the offline "Trucycle Staging" Railway service (production environment). No build ever read it (§4). Still to do: `VITE_CLOUDINARY_API_KEY` and any other build environment that has either variable; the optional rotation (R1 steps 4 to 7). | Ade |
+| 4 Dec 2026 | R9, in part: a former developer's access to Railway removed | Ade |
 
 ## 1. Backend API (Railway service, production and staging)
 
