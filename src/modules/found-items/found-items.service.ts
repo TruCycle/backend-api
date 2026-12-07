@@ -285,7 +285,7 @@ export class FoundItemsService {
     return { item: this.mapFoundItem(saved, 0, null, userId, { areaOnly: true }) };
   }
 
-  async updateStatus(userId: string, foundItemId: string, dto: UpdateFoundItemStatusDto): Promise<{ item: ReturnType<FoundItemsService['mapFoundItem']> }> {
+  async updateStatus(userId: string, foundItemId: string, dto: UpdateFoundItemStatusDto): Promise<{ item: ReturnType<FoundItemsService['mapFoundItem']>; transitioned: boolean }> {
     if (!this.transactionScoped) return this.withItemLock(foundItemId, (scoped) => scoped.updateStatus(userId, foundItemId, dto));
     const item = await this.foundItems.findOne({
       where: { id: foundItemId.trim() },
@@ -304,10 +304,10 @@ export class FoundItemsService {
     // Repeated requests must not repeat rewards, claim completion or public events.
     if (item.status === dto.status) {
       const counts = await this.loadClaimCounts([item.id]);
-      return { item: this.mapFoundItem(item, counts.get(item.id) ?? 0, null, userId) };
+      return { item: this.mapFoundItem(item, counts.get(item.id) ?? 0, null, userId), transitioned: false };
     }
     if (dto.status === FoundItemStatus.AVAILABLE && (item.status === FoundItemStatus.GONE || item.status === FoundItemStatus.EXPIRED)) {
-      return this.reconfirm(userId, foundItemId);
+      return { ...await this.reconfirm(userId, foundItemId), transitioned: true };
     }
     if (item.status === FoundItemStatus.PICKED_UP || item.status === FoundItemStatus.REPORTED) {
       throw new BadRequestException('This closed found item cannot be changed directly');
@@ -361,7 +361,7 @@ export class FoundItemsService {
       }
     }
 
-    return { item: this.mapFoundItem(saved, claimCount.get(saved.id) ?? 0, null, userId) };
+    return { item: this.mapFoundItem(saved, claimCount.get(saved.id) ?? 0, null, userId), transitioned: true };
   }
 
   async remove(userId: string, foundItemId: string): Promise<void> {
@@ -462,7 +462,7 @@ export class FoundItemsService {
     return { success: true };
   }
 
-  async cancelClaim(userId: string, foundItemId: string): Promise<void> {
+  async cancelClaim(userId: string, foundItemId: string): Promise<{ transitioned: boolean }> {
     if (!this.transactionScoped) return this.withItemLock(foundItemId, (scoped) => scoped.cancelClaim(userId, foundItemId));
     const itemId = foundItemId.trim();
     const claim = await this.claims.findOne({ where: { foundItemId: itemId, claimerId: userId } });
@@ -470,7 +470,7 @@ export class FoundItemsService {
       throw new NotFoundException('Found item claim not found');
     }
 
-    if (claim.status === FoundItemClaimStatus.CANCELLED) return;
+    if (claim.status === FoundItemClaimStatus.CANCELLED) return { transitioned: false };
     if (!ACTIVE_CLAIM_STATUSES.includes(claim.status)) {
       throw new BadRequestException('Completed pickup requests cannot be cancelled');
     }
@@ -485,6 +485,7 @@ export class FoundItemsService {
         { status: FoundItemStatus.AVAILABLE },
       );
     }
+    return { transitioned: true };
   }
 
   async report(userId: string, foundItemId: string, dto: ReportFoundItemDto): Promise<{ success: boolean }> {
