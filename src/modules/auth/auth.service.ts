@@ -201,7 +201,8 @@ export class AuthService {
     // Welcome only on the first activation, after it has committed. Repeated links send nothing.
     if (outcome.activated) await this.sendWelcomeEmail(outcome.user);
     // Verification cannot mint sessions or replace a signed-in account.
-    return { verified: true as const };
+    // activated is true only for the request that turned a pending account active.
+    return { verified: true as const, activated: outcome.activated };
   }
 
   private googleClient?: OAuth2Client;
@@ -285,7 +286,7 @@ export class AuthService {
     }
     const tokens = await this.sessions.create(user.id, { googleId });
     if (created) await this.sendWelcomeEmail(user);
-    return { user: await this.findUserWithRoles(user.id), tokens };
+    return { user: await this.findUserWithRoles(user.id), tokens, is_new_user: created };
   }
 
   private async updateGoogleAccount(manager: EntityManager, user: User, googleId: string,

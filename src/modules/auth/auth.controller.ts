@@ -178,11 +178,11 @@ export class AuthController {
   })
   @LimitAuthOperation('google')
   async googleLogin(@Body() dto: GoogleLoginDto) {
-    const { user, tokens } = await this.auth.loginWithGoogle(dto.id_token);
+    const { user, tokens, is_new_user } = await this.auth.loginWithGoogle(dto.id_token);
     return {
       status: 'success',
       message: 'Login successful.',
-      data: { user, tokens },
+      data: { user, tokens, is_new_user },
     };
   }
 
@@ -275,7 +275,7 @@ export class AuthController {
       example: {
         status: 'success',
         message: 'Email verified. Sign in to continue.',
-        data: { verified: true },
+        data: { verified: true, activated: true },
       },
     },
   })

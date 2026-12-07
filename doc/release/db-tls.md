@@ -4,6 +4,8 @@
 
 **Owner:** Ade. Nothing here changes on its own. TLS stays off until `DB_SSL=true` is set.
 
+**Status (4 Dec 2026): TLS is on in production.** See [Record](#record).
+
 ## What the code does
 
 | `DB_SSL` | `DB_SSL_CA` | Connection |
@@ -85,3 +87,17 @@ Railway → production → backend → Variables → set `DB_SSL` to `false` →
 ## Later
 
 After a clean week, turn on **Enforce SSL on incoming connections** in Supabase (Project Settings → Database). It refuses unencrypted connections from anywhere. Do this only once every client (API, operator scripts, any other tools) connects with TLS.
+
+## Record
+
+**4 Dec 2026, production (Ade):**
+- **01:15** This change was merged (#30).
+- **Set the variables** on the production backend service:
+  - `DB_SSL_CA` = the public Supabase Root 2021 CA, from the Supabase dashboard's certificate link. It was pasted as one line with literal `\n` (1,388 characters).
+  - `DB_SSL` = `true`.
+- **02:28** Deployed. The deploy log shows `Database TLS: on; server certificate verified against DB_SSL_CA.`, and `/health/ready` returned 200.
+- **Step 3 (`npm run db:tls-check`) was not run.** Other evidence that the pooler certificate verifies against this CA:
+  - **3 Dec, 17:28:** the credential-notice dry run connected with `DB_SSL=true`, with `NODE_EXTRA_CA_CERTS` pointing at the same CA file and `DB_HOST` set to the production pooler host.
+  - **4 Dec, 02:28:** the deployed API itself connected and passed readiness with `rejectUnauthorized: true` against `DB_SSL_CA`. An unverified certificate would have stopped it from connecting at all.
+
+**Still open:** "Enforce SSL on incoming connections" in Supabase, after a clean week (see Later).

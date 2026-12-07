@@ -253,7 +253,7 @@ describe('Activation recovery with synthetic repositories only', () => {
   });
   it('keeps verification successful when the welcome email fails', async () => {
     users.findOne.mockResolvedValue({ ...user }); sendEmail.mockRejectedValue(new Error('PRIVATE_PROVIDER_ERROR'));
-    expect(await service.verifyUser('synthetic')).toEqual({ verified: true });
+    expect(await service.verifyUser('synthetic')).toEqual({ verified: true, activated: true });
     expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ subject: 'Welcome to TruCycle' }));
   });
   it.each([
@@ -288,7 +288,7 @@ describe('Activation recovery with synthetic repositories only', () => {
     const pending = { ...user }; users.findOne.mockResolvedValue(pending); await service.verifyUser('synthetic'); await service.verifyUser('synthetic');
     expect(users.save).toHaveBeenCalledTimes(1); expect(pending.status).toBe(UserStatus.ACTIVE);
     expect(sessions.create).not.toHaveBeenCalled();
-    expect(await new AuthController(service, new AuthResetEmailLimiter()).verify({ token: 'synthetic' })).toEqual({ status: 'success', message: 'Email verified. Sign in to continue.', data: { verified: true } });
+    expect(await new AuthController(service, new AuthResetEmailLimiter()).verify({ token: 'synthetic' })).toEqual({ status: 'success', message: 'Email verified. Sign in to continue.', data: { verified: true, activated: false } });
     expect(users.findOne).toHaveBeenCalledWith({ where: { id: user.id }, loadEagerRelations: false, lock: { mode: 'pessimistic_write' } });
   });
   it.each([undefined, '', 'other@example.invalid', 1])('rejects absent or mismatched verification email %s without activation', async email => {
@@ -303,7 +303,9 @@ describe('Activation recovery with synthetic repositories only', () => {
   }
   it('concurrent verification activates once without minting login credentials', async () => {
     const { memory, subject } = transactionalActivation();
-    expect(await Promise.all([subject.verifyUser('synthetic'), subject.verifyUser('synthetic')])).toEqual([{ verified: true }, { verified: true }]);
+    const results = await Promise.all([subject.verifyUser('synthetic'), subject.verifyUser('synthetic')]);
+    expect(results.every(result => result.verified === true)).toBe(true);
+    expect(results.map(result => result.activated).sort()).toEqual([false, true]);
     expect(memory.users.get(user.id)?.status).toBe(UserStatus.ACTIVE);
     expect(memory.events.filter(event => event.entity === 'User' && event.operation === 'save')).toHaveLength(1);
     expect(memory.sessions.size).toBe(0); expect(sessions.create).not.toHaveBeenCalled();
@@ -315,7 +317,7 @@ describe('Activation recovery with synthetic repositories only', () => {
     await expect(subject.verifyUser('synthetic')).rejects.toThrow();
     expect(memory.users.get(user.id)?.status).toBe(UserStatus.PENDING);
     expect(sendEmail).not.toHaveBeenCalled();
-    expect(await subject.verifyUser('synthetic')).toEqual({ verified: true });
+    expect(await subject.verifyUser('synthetic')).toEqual({ verified: true, activated: true });
     expect(memory.users.get(user.id)?.status).toBe(UserStatus.ACTIVE); expect(sessions.create).not.toHaveBeenCalled();
   });
   it('rechecks expiry after waiting for the account lock', async () => {
