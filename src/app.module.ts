@@ -1,11 +1,12 @@
 import 'dotenv/config';
-import { Module } from '@nestjs/common';
+import { Logger, Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { JwtAuthModule } from './common/security/jwt-auth.module';
 import configuration from './config/configuration';
-import { buildDatabaseOptions } from './database/database-options';
+import { buildDatabaseOptions, DatabaseSettings, databaseSettingsFromConfig } from './database/database-options';
+import { describeDatabaseTls } from './database/database-tls';
 import { migrationRegistry } from './database/migration-registry';
 import { GeoModule } from './geo/geo.module';
 import { AdminModule } from './modules/admin/admin.module';
@@ -46,20 +47,19 @@ const baseModules: any[] = [
   ReviewsModule,
 ];
 
+// The startup log states whether database traffic is encrypted. No secret or certificate text is logged.
+function databaseOptionsWithTlsLog(settings: DatabaseSettings) {
+  const options = buildDatabaseOptions(settings);
+  new Logger('Database').log(describeDatabaseTls(settings));
+  return options;
+}
+
 const dbModules: any[] = enableDb
   ? [
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
-        ...buildDatabaseOptions({
-          host: config.getOrThrow<string>('db.host'),
-          port: config.getOrThrow<number>('db.port'),
-          user: config.getOrThrow<string>('db.user'),
-          password: config.getOrThrow<string>('db.password'),
-          name: config.getOrThrow<string>('db.name'),
-          ssl: config.get<boolean>('db.ssl') ?? false,
-          logging: config.get<boolean>('db.logging') ?? false,
-        }),
+        ...databaseOptionsWithTlsLog(databaseSettingsFromConfig(config)),
         autoLoadEntities: true,
         entities: [User, Item, Claim, MessageRoom, Message, Shop],
         migrations: migrationRegistry,

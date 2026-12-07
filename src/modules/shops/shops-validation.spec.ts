@@ -155,7 +155,7 @@ describe('Shop write/visibility contracts with isolated repositories', () => {
     const result = route === 'one shop'
       ? await f.service.listShopItems(actor, shop.id, {})
       : await f.service.listMyShopItems(actor, {});
-    expect(result.items.map(item => item.claim?.collector?.name)).toEqual(['Community member', 'Test Collector']);
+    expect(result.items.map(item => item.claim?.collector?.name)).toEqual(['Community member', 'Test']);
     expect(JSON.stringify(result)).not.toContain('PRIVATE_EMAIL_PREFIX');
   });
 });

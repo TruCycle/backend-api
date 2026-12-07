@@ -13,6 +13,7 @@ import { Claim, ClaimStatus } from '../claims/claim.entity';
 import { Item, ItemPickupOption, ItemStatus } from '../items/item.entity';
 import { RoleCode } from '../users/role.entity';
 import { userHasAnyRole, userHasRole } from '../users/role.utils';
+import { Shop } from '../shops/shop.entity';
 import { User, UserStatus } from '../users/user.entity';
 
 import { sanitizeShopId } from './qr.utils';
@@ -32,7 +33,47 @@ export class QrService {
     @InjectRepository(User) private readonly users: Repository<User>,
     @InjectRepository(Claim) private readonly claims: Repository<Claim>,
     private readonly nearbyAlerts: NearbyItemsAlertService,
+    @InjectRepository(Shop) private readonly shops: Repository<Shop>,
   ) {}
+
+  // A scan is accepted only for a real item with an APPROVED claim, by a party to
+  // that claim (approved collector, donor, the partner who owns the drop-off shop,
+  // or admin/facility staff), at the item's drop-off shop when it has one.
+  // Failing checks return 403 without revealing whether the item exists.
+  // Limit: the scan does not itself complete anything, and completion is a
+  // separate call; binding the scanned code to the completion is the signed
+  // handoff token (HANDOFF_V2, release 3).
+  async authorizeScan(authPayload: any, scan: { qrPayload: string; itemId?: string; shopId?: string }): Promise<{ itemId: string }> {
+    const actorId = typeof authPayload?.sub === 'string' ? authPayload.sub : '';
+    if (!actorId) throw new UnauthorizedException('Authenticated user context not found');
+    const itemId = parseItemQrPayload(scan.qrPayload);
+    if (!itemId) throw new BadRequestException('This is not a TruCycle item QR code');
+    const denied = () => new ForbiddenException('This scan is not allowed for your account');
+    if (scan.itemId !== undefined && scan.itemId.toLowerCase() !== itemId) throw denied();
+
+    const item = await this.items.findOne({ where: { id: itemId }, relations: { donor: true } });
+    if (!item) throw denied();
+    const claim = await this.claims.findOne({
+      where: { item: { id: itemId }, status: ClaimStatus.APPROVED },
+      relations: { collector: true },
+      order: { createdAt: 'DESC' },
+    });
+    if (!claim) throw denied();
+
+    const dropoff = typeof item.dropoffLocationId === 'string' ? sanitizeShopId(item.dropoffLocationId) : '';
+    if (dropoff && (!scan.shopId || sanitizeShopId(scan.shopId).toLowerCase() !== dropoff.toLowerCase())) throw denied();
+
+    const isStaff = userHasAnyRole(authPayload, [RoleCode.ADMIN, RoleCode.FACILITY]);
+    const isDonor = item.donor?.id === actorId;
+    const isApprovedCollector = claim.collector?.id === actorId && (!item.approvedCollectorId || item.approvedCollectorId === actorId);
+    let isOwningPartner = false;
+    if (!isStaff && !isDonor && !isApprovedCollector && dropoff && userHasRole(authPayload, RoleCode.PARTNER)) {
+      const shop = await this.shops.findOne({ where: { id: dropoff }, relations: { owner: true } });
+      isOwningPartner = shop?.owner?.id === actorId;
+    }
+    if (!isStaff && !isDonor && !isApprovedCollector && !isOwningPartner) throw denied();
+    return { itemId };
+  }
 
   private resolveQrCode(item: Item): string {
     if (typeof item.qrCodeUrl === 'string' && item.qrCodeUrl.trim()) {
@@ -80,8 +121,24 @@ export class QrService {
     }
   }
 
+  private async ownsShop(actorId: string, shopId: string | null | undefined): Promise<boolean> {
+    // A non-UUID id would fail the database cast; treat it as not owned.
+    if (typeof shopId !== 'string' || !UUID.test(shopId)) return false;
+    const shop = await this.shops.findOne({ where: { id: shopId }, relations: { owner: true } });
+    return !!shop && shop.owner?.id === actorId;
+  }
+
+  // A partner acts only at a shop they own; admin and facility staff are not
+  // limited to one shop. Same 403 whether the shop exists or not.
+  private async ensureActsAtShop(payload: any, actorId: string, shopId: string): Promise<void> {
+    if (userHasAnyRole(payload, [RoleCode.ADMIN, RoleCode.FACILITY])) return;
+    if (!(await this.ownsShop(actorId, shopId))) {
+      throw new ForbiddenException('You can only scan items at your own shop');
+    }
+  }
+
   async viewItem(authPayload: any, rawItemId: string) {
-    await this.resolveActor(authPayload);
+    const actor = await this.resolveActor(authPayload);
 
     const itemId = typeof rawItemId === 'string' ? rawItemId.trim() : '';
     if (!itemId) {
@@ -94,7 +151,7 @@ export class QrService {
       const itemRepo = manager.getRepository(Item);
       const claimRepo = manager.getRepository(Claim);
 
-      const item = await itemRepo.findOne({ where: { id: itemId } });
+      const item = await itemRepo.findOne({ where: { id: itemId }, relations: { donor: true } });
       if (!item) {
         throw new NotFoundException('Item not found');
       }
@@ -107,6 +164,17 @@ export class QrService {
         order: { createdAt: 'DESC' },
         relations: { collector: true },
       });
+
+      // Admin and facility staff, the donor, the claim's collector, and the
+      // partner who owns the item's drop-off shop; anyone else must not learn
+      // about the item. Same 404 as a missing item, so ids cannot be probed.
+      const isStaff = userHasAnyRole(authPayload, [RoleCode.ADMIN, RoleCode.FACILITY]);
+      const isParty = item.donor?.id === actor.user.id || claim?.collector?.id === actor.user.id;
+      const isShopPartner = !isStaff && !isParty && userHasRole(authPayload, RoleCode.PARTNER)
+        && await this.ownsShop(actor.user.id, typeof item.dropoffLocationId === 'string' ? sanitizeShopId(item.dropoffLocationId) : null);
+      if (!isStaff && !isParty && !isShopPartner) {
+        throw new NotFoundException('Item not found');
+      }
 
       await recordScanEvent(manager, item.id, ScanType.ITEM_VIEW, null, now);
       const scanEvents = await fetchScanEvents(manager, item.id);
@@ -135,7 +203,7 @@ export class QrService {
     rawAction?: string,
     rawReason?: string,
   ) {
-    await this.resolveActor(authPayload);
+    const actor = await this.resolveActor(authPayload);
     this.ensureFacilityActor(authPayload);
 
     const itemId = typeof rawItemId === 'string' ? rawItemId.trim() : '';
@@ -147,6 +215,7 @@ export class QrService {
     if (!shopId) {
       throw new BadRequestException('shop_id is required');
     }
+    await this.ensureActsAtShop(authPayload, actor.user.id, shopId);
 
     const action =
       typeof rawAction === 'string' && rawAction.trim() ? rawAction.trim().toLowerCase() : 'accept';
@@ -201,6 +270,7 @@ export class QrService {
         throw new ConflictException('Item is not pending a donor drop-off');
       }
 
+      const transitioned = action === 'reject' || item.status === ItemStatus.PENDING_DROPOFF;
       if (action === 'accept') {
         if (item.status === ItemStatus.PENDING_DROPOFF) {
           item.status = ItemStatus.AWAITING_COLLECTION;
@@ -215,6 +285,7 @@ export class QrService {
       const scanEvents = await fetchScanEvents(manager, item.id);
 
       const response: Record<string, unknown> = {
+        transitioned,
         scan_result: action === 'reject' ? 'rejected' : 'accepted',
         scan_type: ScanType.DROP_OFF_IN,
         item_status: item.status,
@@ -242,7 +313,7 @@ export class QrService {
   }
 
   async registerRecycleIn(authPayload: any, rawItemId: string, rawShopId: string) {
-    await this.resolveActor(authPayload);
+    const actor = await this.resolveActor(authPayload);
     this.ensureLogisticsActor(authPayload);
 
     const itemId = typeof rawItemId === 'string' ? rawItemId.trim() : '';
@@ -254,6 +325,7 @@ export class QrService {
     if (!shopId) {
       throw new BadRequestException('shop_id is required');
     }
+    await this.ensureActsAtShop(authPayload, actor.user.id, shopId);
 
     const scanDate = new Date();
 
@@ -307,7 +379,7 @@ export class QrService {
   }
 
   async registerRecycleOut(authPayload: any, rawItemId: string, rawShopId: string) {
-    await this.resolveActor(authPayload);
+    const actor = await this.resolveActor(authPayload);
     this.ensureLogisticsActor(authPayload);
 
     const itemId = typeof rawItemId === 'string' ? rawItemId.trim() : '';
@@ -319,6 +391,7 @@ export class QrService {
     if (!shopId) {
       throw new BadRequestException('shop_id is required');
     }
+    await this.ensureActsAtShop(authPayload, actor.user.id, shopId);
 
     const scanDate = new Date();
 
@@ -366,5 +439,22 @@ export class QrService {
         scan_events: scanEvents,
       };
     });
+  }
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+// Item QR codes encode either `<base>/qr/item/<uuid>/view` or the bare item id.
+// BACKEND_BASE_URL may carry a path prefix (e.g. /api), so match the path's end.
+export function parseItemQrPayload(payload: string): string | null {
+  const value = typeof payload === 'string' ? payload.trim() : '';
+  if (UUID.test(value)) return value.toLowerCase();
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+    const match = url.pathname.match(/\/qr\/item\/([^/]+)\/view\/?$/);
+    return match && UUID.test(match[1]) ? match[1].toLowerCase() : null;
+  } catch {
+    return null;
   }
 }

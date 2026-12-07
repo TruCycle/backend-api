@@ -226,16 +226,43 @@ describe('Activation recovery with synthetic repositories only', () => {
     const result = await new AuthController(service, new AuthResetEmailLimiter()).register({ email: user.email, password: 'synthetic-only', first_name: 'Synthetic', last_name: 'User' });
     expect(result.data.verificationDelivery).toEqual({ status: 'rejected' }); expect(result.data.user.status).toBe(UserStatus.PENDING); expect(JSON.stringify(result)).not.toContain('SYNTHETIC_TOKEN');
   });
-  it('returns a committed pending account when verification signing and welcome delivery throw', async () => {
+  it('returns a committed pending account when verification signing throws, and sends no welcome before verification', async () => {
     users.findOne.mockImplementation(async ({ where }: { where: { email?: string; id?: string } }) => where.email ? null : { ...user });
     jwt.signAsync.mockRejectedValue(new Error('PRIVATE_SIGNING_ERROR'));
     sendEmail.mockRejectedValue(new Error('PRIVATE_PROVIDER_ERROR'));
     const result = await service.register(user.email, 'synthetic-only');
     expect(result.user.status).toBe(UserStatus.PENDING);
     expect(result.verificationDelivery).toEqual({ status: 'failed' });
-    expect(sendEmail).toHaveBeenCalledTimes(1);
-    expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ subject: 'Welcome to TruCycle' }));
+    expect(sendEmail).not.toHaveBeenCalledWith(expect.objectContaining({ subject: 'Welcome to TruCycle' }));
     expect(users.save).toHaveBeenCalledTimes(1);
+  });
+  it('sends only the verification email on registration, never the welcome email', async () => {
+    users.findOne.mockImplementation(async ({ where }: { where: { email?: string; id?: string } }) => where.email ? null : { ...user });
+    await service.register(user.email, 'synthetic-only');
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+    expect(sendEmail).not.toHaveBeenCalledWith(expect.objectContaining({ subject: 'Welcome to TruCycle' }));
+  });
+  it('sends the welcome email once, on the first successful verification', async () => {
+    const pending = { ...user }; users.findOne.mockResolvedValue(pending);
+    await service.verifyUser('synthetic');
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+    expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: user.email, subject: 'Welcome to TruCycle' }));
+    expect(users.save.mock.invocationCallOrder[0]).toBeLessThan(sendEmail.mock.invocationCallOrder[0]);
+    await service.verifyUser('synthetic');
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+  });
+  it('keeps verification successful when the welcome email fails', async () => {
+    users.findOne.mockResolvedValue({ ...user }); sendEmail.mockRejectedValue(new Error('PRIVATE_PROVIDER_ERROR'));
+    expect(await service.verifyUser('synthetic')).toEqual({ verified: true, activated: true });
+    expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ subject: 'Welcome to TruCycle' }));
+  });
+  it.each([
+    ['an invalid token', () => { jwt.verifyAsync.mockRejectedValue(new Error('PRIVATE')); }],
+    ['an ineligible account', () => { users.findOne.mockResolvedValue({ ...user, status: UserStatus.SUSPENDED }); }],
+  ])('sends no welcome email for %s', async (_case, arrange) => {
+    arrange();
+    await expect(service.verifyUser('synthetic')).rejects.toThrow();
+    expect(sendEmail).not.toHaveBeenCalled();
   });
   it.each([
     [undefined, undefined, 'https://trucycle.co.uk/login'],
@@ -261,7 +288,7 @@ describe('Activation recovery with synthetic repositories only', () => {
     const pending = { ...user }; users.findOne.mockResolvedValue(pending); await service.verifyUser('synthetic'); await service.verifyUser('synthetic');
     expect(users.save).toHaveBeenCalledTimes(1); expect(pending.status).toBe(UserStatus.ACTIVE);
     expect(sessions.create).not.toHaveBeenCalled();
-    expect(await new AuthController(service, new AuthResetEmailLimiter()).verify({ token: 'synthetic' })).toEqual({ status: 'success', message: 'Email verified. Sign in to continue.', data: { verified: true } });
+    expect(await new AuthController(service, new AuthResetEmailLimiter()).verify({ token: 'synthetic' })).toEqual({ status: 'success', message: 'Email verified. Sign in to continue.', data: { verified: true, activated: false } });
     expect(users.findOne).toHaveBeenCalledWith({ where: { id: user.id }, loadEagerRelations: false, lock: { mode: 'pessimistic_write' } });
   });
   it.each([undefined, '', 'other@example.invalid', 1])('rejects absent or mismatched verification email %s without activation', async email => {
@@ -276,16 +303,21 @@ describe('Activation recovery with synthetic repositories only', () => {
   }
   it('concurrent verification activates once without minting login credentials', async () => {
     const { memory, subject } = transactionalActivation();
-    expect(await Promise.all([subject.verifyUser('synthetic'), subject.verifyUser('synthetic')])).toEqual([{ verified: true }, { verified: true }]);
+    const results = await Promise.all([subject.verifyUser('synthetic'), subject.verifyUser('synthetic')]);
+    expect(results.every(result => result.verified === true)).toBe(true);
+    expect(results.map(result => result.activated).sort()).toEqual([false, true]);
     expect(memory.users.get(user.id)?.status).toBe(UserStatus.ACTIVE);
     expect(memory.events.filter(event => event.entity === 'User' && event.operation === 'save')).toHaveLength(1);
     expect(memory.sessions.size).toBe(0); expect(sessions.create).not.toHaveBeenCalled();
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+    expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ subject: 'Welcome to TruCycle' }));
   });
   it('failed activation commit stays pending and a retry safely completes', async () => {
     const { memory, subject } = transactionalActivation(); memory.controls.failCommit = true;
     await expect(subject.verifyUser('synthetic')).rejects.toThrow();
     expect(memory.users.get(user.id)?.status).toBe(UserStatus.PENDING);
-    expect(await subject.verifyUser('synthetic')).toEqual({ verified: true });
+    expect(sendEmail).not.toHaveBeenCalled();
+    expect(await subject.verifyUser('synthetic')).toEqual({ verified: true, activated: true });
     expect(memory.users.get(user.id)?.status).toBe(UserStatus.ACTIVE); expect(sessions.create).not.toHaveBeenCalled();
   });
   it('rechecks expiry after waiting for the account lock', async () => {

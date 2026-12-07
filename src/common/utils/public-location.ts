@@ -38,3 +38,17 @@ export function projectFoundItemLocation(location: StoredLocation, isOwner: bool
     precision: point ? isOwner ? 'exact' as const : 'approximate' as const : 'unavailable' as const,
   };
 }
+
+// Owner summary views (My Posts, post confirmation) show the outward postcode
+// area only: no coordinates, street or neighbourhood (release 2, D4).
+export function projectFoundItemAreaLocation(location: StoredLocation) {
+  const postcode = resolveOutwardPostcode(location.postcode);
+  return {
+    latitude: null,
+    longitude: null,
+    address: null,
+    neighborhood: null,
+    postcode,
+    precision: postcode ? 'approximate' as const : 'unavailable' as const,
+  };
+}

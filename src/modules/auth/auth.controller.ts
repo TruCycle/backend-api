@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Post, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, HttpCode, Post, Res, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 
@@ -17,6 +17,7 @@ import { ResendVerificationDto } from './dto/resend-verification.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { VerifyDto } from './dto/verify.dto';
 import { LogoutDto } from './dto/logout.dto';
+import { PARTNER_BY_APPROVAL_MESSAGE, partnerSelfSignupEnabled } from './partner-signup-policy';
 
 
 @ApiTags('auth')
@@ -168,11 +169,11 @@ export class AuthController {
   })
   @LimitAuthOperation('google')
   async googleLogin(@Body() dto: GoogleLoginDto) {
-    const { user, tokens } = await this.auth.loginWithGoogle(dto.id_token);
+    const { user, tokens, is_new_user } = await this.auth.loginWithGoogle(dto.id_token);
     return {
       status: 'success',
       message: 'Login successful.',
-      data: { user, tokens },
+      data: { user, tokens, is_new_user },
     };
   }
 
@@ -265,7 +266,7 @@ export class AuthController {
       example: {
         status: 'success',
         message: 'Email verified. Sign in to continue.',
-        data: { verified: true },
+        data: { verified: true, activated: true },
       },
     },
   })
@@ -367,6 +368,7 @@ export class AuthController {
     },
   })
   async upgradeToPartner(@AuthUser() payload: any, @Body() shopDto?: CreateShopDto) {
+    if (!partnerSelfSignupEnabled()) throw new ForbiddenException(PARTNER_BY_APPROVAL_MESSAGE);
     const { user, shop } = await this.auth.upgradeToPartner(payload, shopDto);
     return {
       status: 'success',

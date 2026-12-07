@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, Logger, Optional, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, Optional, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
@@ -24,7 +24,9 @@ import { CreateShopDto } from '../shops/dto/create-shop.dto';
 import { normalizeShopIdentity, withShopOwnerLock, assertNoDuplicateShop } from '../shops/shop-validation';
 import { AuthSessionsService } from './auth-sessions.service';
 import { AuthEmailOutboxService } from './auth-email-outbox.service';
+import { PARTNER_BY_APPROVAL_MESSAGE, partnerSelfSignupEnabled } from './partner-signup-policy';
 import { ItemGeocodingService } from '../items/item-geocoding.service';
+import { USER_SELECT_WITH_CREDENTIALS } from '../users/user-credentials';
 
 @Injectable()
 export class AuthService {
@@ -69,6 +71,8 @@ export class AuthService {
       throw new BadRequestException('This role cannot be requested through public registration');
     }
     const code = normalizeIncomingRole(roleCode ?? (shopDto ? RoleCode.PARTNER : RoleCode.CUSTOMER));
+    // Partner accounts are granted by approval, not self-service (see partner-signup-policy.ts).
+    if ((code === RoleCode.PARTNER || shopDto) && !partnerSelfSignupEnabled()) throw new ForbiddenException(PARTNER_BY_APPROVAL_MESSAGE);
     if (code === RoleCode.PARTNER && !shopDto) throw new BadRequestException('Shop details are required to register as a partner');
     const identity = shopDto && code === RoleCode.PARTNER ? normalizeShopIdentity(shopDto) : undefined;
     if (await this.users.findOne({ where: { email: normalizedEmail } })) throw new ConflictException('Email already registered. Please log in or use account recovery.');
@@ -101,11 +105,12 @@ export class AuthService {
       throw error;
     }
     const verificationDelivery = created.queued ? { status: 'queued' as const } : await this.sendVerificationEmail(created.user);
-    await this.sendWelcomeEmail(created.user);
+    // The welcome email is sent after the address is verified (see verifyUser), not here.
     return { user: await this.findUserWithRoles(created.user.id), shop: created.shop ? this.viewShop(created.shop) : undefined, verificationDelivery };
   }
 
   async upgradeToPartner(authPayload: any, shopDto?: CreateShopDto) {
+    if (!partnerSelfSignupEnabled()) throw new ForbiddenException(PARTNER_BY_APPROVAL_MESSAGE);
     const userId = typeof authPayload?.sub === 'string' ? authPayload.sub.trim() : '';
     if (!userId) throw new UnauthorizedException('Authenticated user context not found');
     const identity = shopDto ? normalizeShopIdentity(shopDto) : undefined;
@@ -131,7 +136,7 @@ export class AuthService {
   }
 
   async login(email: string, password: string) {
-    const user = await this.users.findOne({ where: { email } });
+    const user = await this.users.findOne({ where: { email }, select: USER_SELECT_WITH_CREDENTIALS });
     if (!user || !user.passwordHash) throw new UnauthorizedException('Invalid credentials');
     const checkedPasswordHash = user.passwordHash;
     const ok = await this.passwordService.compare(password, checkedPasswordHash);
@@ -168,7 +173,7 @@ export class AuthService {
       throw new UnauthorizedException('Invalid or expired token');
     }
     const uid = payload.sub;
-    return this.users.manager.transaction(async manager => {
+    const outcome = await this.users.manager.transaction(async manager => {
       const users = manager.getRepository(User);
       const user = await users.findOne({ where: { id: uid }, loadEagerRelations: false, lock: { mode: 'pessimistic_write' } });
       // Recheck after the row lock. No provider work inside this transaction.
@@ -179,14 +184,19 @@ export class AuthService {
       if (![UserStatus.PENDING, UserStatus.ACTIVE].includes(user.status)) {
         throw new BadRequestException('Account not eligible for verification');
       }
-      if (user.status === UserStatus.PENDING) {
+      const activated = user.status === UserStatus.PENDING;
+      if (activated) {
         user.status = UserStatus.ACTIVE;
         await users.save(user);
       }
       await this.authEmailOutbox?.discard(manager, user.id, 'verification');
-      // Verification cannot mint sessions or replace a signed-in account.
-      return { verified: true as const };
+      return { activated, user };
     });
+    // Welcome only on the first activation, after it has committed. Repeated links send nothing.
+    if (outcome.activated) await this.sendWelcomeEmail(outcome.user);
+    // Verification cannot mint sessions or replace a signed-in account.
+    // activated is true only for the request that turned a pending account active.
+    return { verified: true as const, activated: outcome.activated };
   }
 
   private googleClient?: OAuth2Client;
@@ -270,7 +280,7 @@ export class AuthService {
     }
     const tokens = await this.sessions.create(user.id, { googleId });
     if (created) await this.sendWelcomeEmail(user);
-    return { user: await this.findUserWithRoles(user.id), tokens };
+    return { user: await this.findUserWithRoles(user.id), tokens, is_new_user: created };
   }
 
   private async updateGoogleAccount(manager: EntityManager, user: User, googleId: string,
@@ -454,7 +464,7 @@ export class AuthService {
   async resetPassword(email: string, otp: string, newPassword: string): Promise<void> {
     const normalizedEmail = email.trim().toLowerCase();
     const normalizedOtp = otp.trim();
-    const user = await this.users.findOne({ where: { email: normalizedEmail } });
+    const user = await this.users.findOne({ where: { email: normalizedEmail }, select: USER_SELECT_WITH_CREDENTIALS });
     if (!user) {
       throw new UnauthorizedException('Invalid or expired OTP');
     }
@@ -476,7 +486,7 @@ export class AuthService {
     const hash = await this.passwordService.hash(newPassword);
     await this.users.manager.transaction(async manager => {
       const users = manager.getRepository(User);
-      const locked = await users.findOne({ where: { id: user.id }, loadEagerRelations: false, lock: { mode: 'pessimistic_write' } });
+      const locked = await users.findOne({ where: { id: user.id }, select: USER_SELECT_WITH_CREDENTIALS, loadEagerRelations: false, lock: { mode: 'pessimistic_write' } });
       if (!locked || locked.email !== normalizedEmail || locked.status === UserStatus.DELETED || locked.status === UserStatus.SUSPENDED || locked.resetOtpHash !== acceptedOtpHash ||
           !locked.resetOtpExpiresAt || new Date(locked.resetOtpExpiresAt).getTime() <= Date.now()) throw new UnauthorizedException('Invalid or expired OTP');
       locked.passwordHash = hash; locked.resetOtpHash = null; locked.resetOtpExpiresAt = null;

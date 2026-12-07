@@ -7,6 +7,7 @@ import { releaseLogFields } from '../../common/utils/safe-log';
 import { EmailService } from '../notifications/email.service';
 import { buildPasswordResetOtpEmailTemplate, buildVerifyEmailTemplate } from '../notifications/email-templates';
 import { User, UserStatus } from '../users/user.entity';
+import { USER_SELECT_WITH_CREDENTIALS } from '../users/user-credentials';
 
 type JobPayload = { email: string } & (
   { kind: 'verification'; token: string; frontendOrigin: string } |
@@ -127,7 +128,7 @@ export class AuthEmailOutboxService implements OnModuleInit, OnModuleDestroy {
       FOR UPDATE SKIP LOCKED`, [candidate.id]);
     if (!job) return 'skipped';
 
-    const user = await manager.getRepository(User).findOne({ where: { id: candidate.user_id }, loadEagerRelations: false });
+    const user = await manager.getRepository(User).findOne({ where: { id: candidate.user_id }, select: USER_SELECT_WITH_CREDENTIALS, loadEagerRelations: false });
     let payload: JobPayload;
     try {
       payload = this.decrypt(job);

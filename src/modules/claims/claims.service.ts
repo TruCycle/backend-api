@@ -38,6 +38,13 @@ export class ClaimsService {
     private readonly gamification: GamificationService,
   ) { }
 
+  private async partnerOwnsDropoff(partnerId: string, dropoffLocationId?: string | null): Promise<boolean> {
+    const shopId = typeof dropoffLocationId === 'string' ? sanitizeShopId(dropoffLocationId) : '';
+    if (!shopId) return false;
+    const shop = await this.shops.findOne({ where: { id: shopId }, relations: { owner: true } });
+    return shop?.owner?.id === partnerId;
+  }
+
   private ensureCollectorRole(payload: any) {
     if (userHasRole(payload, RoleCode.ADMIN)) {
       return;
@@ -259,7 +266,9 @@ export class ClaimsService {
         throw new ForbiddenException('Drop-off location mismatch');
       }
 
-      if (!isAdmin && !isFacility && !isPartner) {
+      // Partners act as staff only for drop-offs at a shop they own; never for exchanges.
+      const actsAsStaff = isAdmin || isFacility || (isPartner && await this.partnerOwnsDropoff(actor.id, claim.item?.dropoffLocationId));
+      if (!actsAsStaff) {
         if (!claim.collector || claim.collector.id !== actor.id) {
           throw new ForbiddenException('You are not allowed to complete this claim');
         }
@@ -287,6 +296,7 @@ export class ClaimsService {
           status: claim.status,
           scan_type: ScanType.CLAIM_OUT,
           scan_result: 'already_completed',
+          ...completionItemMetrics(claim.item),
           completed_at: completedAt.toISOString(),
           scan_events: events,
           completedClaim: null,
@@ -325,6 +335,7 @@ export class ClaimsService {
         status: claim.status,
         scan_type: ScanType.CLAIM_OUT,
         scan_result: 'completed',
+        ...completionItemMetrics(claim.item),
         completed_at: completionDate.toISOString(),
         scan_events: events,
         completedClaim: claim,
@@ -394,7 +405,8 @@ export class ClaimsService {
 
       const donorId = claim.item?.donor?.id;
       const isDonor = donorId === actor.id;
-      const isStaff = isAdmin || isFacility || isPartner;
+      // Partners act as staff only for drop-offs at a shop they own; never for exchanges.
+      const isStaff = isAdmin || isFacility || (isPartner && await this.partnerOwnsDropoff(actor.id, claim.item?.dropoffLocationId));
       const approvedCollectorId = claim.item?.approvedCollectorId;
 
       // The collector lock does not prevent the donor from recording the handoff.
@@ -438,6 +450,7 @@ export class ClaimsService {
           status: claim.status,
           scan_type: ScanType.CLAIM_OUT,
           scan_result: 'already_completed',
+          ...completionItemMetrics(claim.item),
           completed_at: completedAt.toISOString(),
           scan_events: events,
           completedClaim: null,
@@ -475,6 +488,7 @@ export class ClaimsService {
         status: claim.status,
         scan_type: ScanType.CLAIM_OUT,
         scan_result: 'completed',
+        ...completionItemMetrics(claim.item),
         completed_at: completionDate.toISOString(),
         scan_events: events,
         completedClaim: claim,
@@ -523,4 +537,12 @@ export class ClaimsService {
       // Notification failures do not change an already committed collection.
     }
   }
+}
+
+
+function completionItemMetrics(item: Item): { category: string | null; weight_kg: number | null } {
+  return {
+    category: typeof item.category === 'string' ? item.category : null,
+    weight_kg: typeof item.weightKg === 'number' && Number.isFinite(item.weightKg) && item.weightKg >= 0 ? item.weightKg : null,
+  };
 }

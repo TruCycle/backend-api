@@ -15,11 +15,16 @@
     "lint": "eslint . --ext .ts",
     "format": "prettier --write \"{src,test}/**/*.ts\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "db:tls-check": "ts-node -r tsconfig-paths/register ./src/scripts/check-db-tls.ts",
     "migration:run": "ts-node -r tsconfig-paths/register ./src/scripts/run-migrations.ts",
+    "credentials:reset": "ts-node -r tsconfig-paths/register ./src/scripts/reset-credentials.ts",
+    "credentials:notify": "ts-node -r tsconfig-paths/register ./src/scripts/notify-credential-reset.ts",
     "test": "jest --passWithNoTests",
     "test:unit": "node scripts/check-unit-tests.cjs",
+    "test:actions": "node --test scripts/check-pinned-actions.test.cjs scripts/strip-pr-footer.test.cjs",
     "test:watch": "jest --watch",
-    "test:cov": "jest --coverage"
+    "test:cov": "jest --coverage",
+    "test:security": "jest -c jest.security.config.ts"
   },
   "dependencies": {
     "@nestjs/common": "^10.0.0",

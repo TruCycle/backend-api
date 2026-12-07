@@ -9,7 +9,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, LessThanOrEqual, MoreThan, Not, Repository } from 'typeorm';
 
 import { normalizePostcode, resolveOutwardPostcode } from '../../common/utils/postcode';
-import { projectFoundItemLocation, publicLocationPoint, validLocationPoint } from '../../common/utils/public-location';
+import { projectFoundItemAreaLocation, projectFoundItemLocation, publicLocationPoint, validLocationPoint } from '../../common/utils/public-location';
+import { COMMUNITY_MEMBER_LABEL } from '../../common/utils/public-name';
 import { safeFailure } from '../../common/utils/safe-log';
 import { GamificationService } from '../gamification/gamification.service';
 import { ItemGeocodingService } from '../items/item-geocoding.service';
@@ -41,7 +42,7 @@ const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
 const DEFAULT_PAGE = 1;
 // Real names and email-derived labels stay private until optional display names exist.
-const PUBLIC_ACTOR_LABEL = 'Community member';
+const PUBLIC_ACTOR_LABEL = COMMUNITY_MEMBER_LABEL;
 const ACTIVE_CLAIM_STATUSES: readonly FoundItemClaimStatus[] = [FoundItemClaimStatus.PENDING, FoundItemClaimStatus.ACKNOWLEDGED];
 const FOUND_ITEM_FALLBACK_IMPACT_FACTORS: Record<string, { defaultWeightKg: number; impactFactor: number }> = {
   furniture: { defaultWeightKg: 25, impactFactor: 3.44 },
@@ -238,7 +239,7 @@ export class FoundItemsService {
     const pagedItems = items.slice((page - 1) * limit, page * limit);
 
     return {
-      items: pagedItems.map((item) => this.mapFoundItem(item, claimCounts.get(item.id) ?? 0, null, userId)),
+      items: pagedItems.map((item) => this.mapFoundItem(item, claimCounts.get(item.id) ?? 0, null, userId, { areaOnly: true })),
       pagination: {
         page,
         limit,
@@ -281,10 +282,10 @@ export class FoundItemsService {
       this.logger.warn(safeFailure('found-item.post.activity', error));
     }
 
-    return { item: this.mapFoundItem(saved, 0, null, userId) };
+    return { item: this.mapFoundItem(saved, 0, null, userId, { areaOnly: true }) };
   }
 
-  async updateStatus(userId: string, foundItemId: string, dto: UpdateFoundItemStatusDto): Promise<{ item: ReturnType<FoundItemsService['mapFoundItem']> }> {
+  async updateStatus(userId: string, foundItemId: string, dto: UpdateFoundItemStatusDto): Promise<{ item: ReturnType<FoundItemsService['mapFoundItem']>; transitioned: boolean }> {
     if (!this.transactionScoped) return this.withItemLock(foundItemId, (scoped) => scoped.updateStatus(userId, foundItemId, dto));
     const item = await this.foundItems.findOne({
       where: { id: foundItemId.trim() },
@@ -303,10 +304,10 @@ export class FoundItemsService {
     // Repeated requests must not repeat rewards, claim completion or public events.
     if (item.status === dto.status) {
       const counts = await this.loadClaimCounts([item.id]);
-      return { item: this.mapFoundItem(item, counts.get(item.id) ?? 0, null, userId) };
+      return { item: this.mapFoundItem(item, counts.get(item.id) ?? 0, null, userId), transitioned: false };
     }
     if (dto.status === FoundItemStatus.AVAILABLE && (item.status === FoundItemStatus.GONE || item.status === FoundItemStatus.EXPIRED)) {
-      return this.reconfirm(userId, foundItemId);
+      return { ...await this.reconfirm(userId, foundItemId), transitioned: true };
     }
     if (item.status === FoundItemStatus.PICKED_UP || item.status === FoundItemStatus.REPORTED) {
       throw new BadRequestException('This closed found item cannot be changed directly');
@@ -360,7 +361,7 @@ export class FoundItemsService {
       }
     }
 
-    return { item: this.mapFoundItem(saved, claimCount.get(saved.id) ?? 0, null, userId) };
+    return { item: this.mapFoundItem(saved, claimCount.get(saved.id) ?? 0, null, userId), transitioned: true };
   }
 
   async remove(userId: string, foundItemId: string): Promise<void> {
@@ -461,7 +462,7 @@ export class FoundItemsService {
     return { success: true };
   }
 
-  async cancelClaim(userId: string, foundItemId: string): Promise<void> {
+  async cancelClaim(userId: string, foundItemId: string): Promise<{ transitioned: boolean }> {
     if (!this.transactionScoped) return this.withItemLock(foundItemId, (scoped) => scoped.cancelClaim(userId, foundItemId));
     const itemId = foundItemId.trim();
     const claim = await this.claims.findOne({ where: { foundItemId: itemId, claimerId: userId } });
@@ -469,7 +470,7 @@ export class FoundItemsService {
       throw new NotFoundException('Found item claim not found');
     }
 
-    if (claim.status === FoundItemClaimStatus.CANCELLED) return;
+    if (claim.status === FoundItemClaimStatus.CANCELLED) return { transitioned: false };
     if (!ACTIVE_CLAIM_STATUSES.includes(claim.status)) {
       throw new BadRequestException('Completed pickup requests cannot be cancelled');
     }
@@ -484,6 +485,7 @@ export class FoundItemsService {
         { status: FoundItemStatus.AVAILABLE },
       );
     }
+    return { transitioned: true };
   }
 
   async report(userId: string, foundItemId: string, dto: ReportFoundItemDto): Promise<{ success: boolean }> {
@@ -936,8 +938,11 @@ export class FoundItemsService {
     claimCount: number,
     origin: { latitude: number; longitude: number } | null,
     viewerId?: string,
+    options: { areaOnly?: boolean } = {},
   ) {
-    const location = projectFoundItemLocation(item, viewerId !== undefined && viewerId === item.posterId);
+    const location = options.areaOnly
+      ? projectFoundItemAreaLocation(item)
+      : projectFoundItemLocation(item, viewerId !== undefined && viewerId === item.posterId);
     // Public list membership and ordering always use the public point, including
     // when the current viewer happens to own an entry in that public feed.
     const publicPoint = publicLocationPoint(item.latitude, item.longitude);

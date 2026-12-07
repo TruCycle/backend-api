@@ -1,3 +1,5 @@
+import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import { PATH_METADATA } from '@nestjs/common/constants';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
@@ -10,7 +12,9 @@ import { User, UserStatus } from '../users/user.entity';
 import { Shop } from '../shops/shop.entity';
 import { KycProfile } from '../users/kyc-profile.entity';
 
+import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
+import { AuthResetEmailLimiter } from './auth-rate-limit.guard';
 import { AuthSessionsService } from './auth-sessions.service';
 import { ItemGeocodingService } from '../items/item-geocoding.service';
 import type { EntityManager } from 'typeorm';
@@ -114,6 +118,30 @@ describe('AuthService', () => {
     expect(userRepo.findOne).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_write' } }));
   });
 
+  describe('one-step password reset (D3)', () => {
+    it.each([
+      ['a wrong code', '654321', 60_000],
+      ['an expired code', '123456', -1_000],
+    ])('rejects %s with 401 and leaves the password unchanged', async (_case, otp, expiresInMs) => {
+      userRepo.findOne.mockResolvedValue({
+        id: 'u1', email: 'a@b.com', status: UserStatus.ACTIVE, passwordHash: 'old-hash',
+        resetOtpHash: await password.hash('123456'), resetOtpExpiresAt: new Date(Date.now() + expiresInMs),
+      });
+      const attempt = service.resetPassword('a@b.com', otp, 'NewPassword123!');
+      await expect(attempt).rejects.toBeInstanceOf(UnauthorizedException);
+      await expect(attempt).rejects.toMatchObject({ status: 401 });
+      expect(userRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('exposes no standalone code-check route: the code is only checked by reset-password', () => {
+      const routes = Object.getOwnPropertyNames(AuthController.prototype)
+        .map((name) => Reflect.getMetadata(PATH_METADATA, (AuthController.prototype as unknown as Record<string, unknown>)[name] as object))
+        .filter((path): path is string => typeof path === 'string');
+      expect(routes).toContain('reset-password');
+      expect(routes.filter((path) => /otp|code|check|verify-reset|reset-verify/i.test(path))).toEqual([]);
+    });
+  });
+
   it('fails to register duplicate email and suggests upgrade', async () => {
     userRepo.findOne.mockResolvedValue({ id: 'exists' });
     await expect(service.register('a@b.com', 'Password123!')).rejects.toThrow('Email already registered');
@@ -157,6 +185,17 @@ describe('AuthService', () => {
     expect(res.tokens.refreshToken).toBe('jwt-token');
   });
 
+  it('loads the hidden password hash explicitly when logging in', async () => {
+    const hash = await password.hash('Password123!');
+    userRepo.findOne.mockImplementation(async ({ where }: any) =>
+      where?.email ? { id: 'u1', email: 'a@b.com', passwordHash: hash, status: UserStatus.ACTIVE } : { id: 'u1', email: 'a@b.com', status: UserStatus.ACTIVE });
+    userRoleRepo.find = jest.fn().mockResolvedValue([{ role: { code: RoleCode.CUSTOMER } }]);
+    await service.login('a@b.com', 'Password123!');
+    expect(userRepo.findOne).toHaveBeenCalledWith(expect.objectContaining({
+      where: { email: 'a@b.com' }, select: expect.objectContaining({ passwordHash: true }),
+    }));
+  });
+
   it('rejects invalid credentials', async () => {
     userRepo.findOne.mockResolvedValue({ id: 'u1', email: 'a@b.com', passwordHash: 'nope', status: UserStatus.ACTIVE });
     await expect(service.login('a@b.com', 'wrong')).rejects.toThrow('Invalid credentials');
@@ -188,6 +227,7 @@ describe('AuthService', () => {
 
     const res = await service.loginWithGoogle('a-valid-looking-google-id-token');
     expect(res.user.email).toBe('new@gmail.com');
+    expect(res.is_new_user).toBe(true);
     expect(res.tokens.accessToken).toBe('jwt-token');
     expect(userRepo.save).toHaveBeenCalled();
   });
@@ -211,6 +251,7 @@ describe('AuthService', () => {
 
     const res = await service.loginWithGoogle('a-valid-looking-google-id-token');
     expect(res.user.email).toBe('existing@example.com');
+    expect(res.is_new_user).toBe(false);
     expect(existing.googleId).toBe('google-999');
   });
 
@@ -257,5 +298,59 @@ describe('AuthService', () => {
     expect(sessions.refresh).toHaveBeenCalledWith('refresh-token');
     expect(res.tokens.accessToken).toBe('new-access-token');
     expect(res.tokens.refreshToken).toBe('new-refresh-token');
+  });
+
+  it('reports activated only for the verification that turned a pending account active', async () => {
+    const row: any = { id: 'u1', email: 'a@b.com', status: UserStatus.PENDING };
+    (jwt.verifyAsync as jest.Mock).mockResolvedValue({ sub: 'u1', email: 'a@b.com', type: 'verify', exp: Math.floor(Date.now() / 1000) + 3600 });
+    userRepo.findOne.mockImplementation(async () => ({ ...row }));
+    userRepo.save.mockImplementation(async (x: any) => { Object.assign(row, x); return x; });
+
+    await expect(service.verifyUser('verify-token')).resolves.toEqual({ verified: true, activated: true });
+    expect(row.status).toBe(UserStatus.ACTIVE);
+    // Re-opening the link, a refresh or a retry finds the account already active.
+    await expect(service.verifyUser('verify-token')).resolves.toEqual({ verified: true, activated: false });
+    expect(userRepo.save).toHaveBeenCalledTimes(1);
+  });
+
+  describe('partner self-signup (closed unless PARTNER_SELF_SIGNUP_ENABLED=true)', () => {
+    const shop = { name: 'Corner Shop', address_line: '1 High St', postcode: 'E1 6AN' } as any;
+    const previous = process.env.PARTNER_SELF_SIGNUP_ENABLED;
+    afterEach(() => {
+      if (previous === undefined) delete process.env.PARTNER_SELF_SIGNUP_ENABLED;
+      else process.env.PARTNER_SELF_SIGNUP_ENABLED = previous;
+    });
+
+    it('rejects registering as a partner with 403 and creates nothing', async () => {
+      delete process.env.PARTNER_SELF_SIGNUP_ENABLED;
+      await expect(service.register('p@b.com', 'Password123!', RoleCode.PARTNER, undefined, undefined, shop)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(userRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('rejects registering with shop details and no role (implicit partner) with 403', async () => {
+      delete process.env.PARTNER_SELF_SIGNUP_ENABLED;
+      await expect(service.register('p@b.com', 'Password123!', undefined, undefined, undefined, shop)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(userRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('rejects upgrading an account to partner with 403', async () => {
+      delete process.env.PARTNER_SELF_SIGNUP_ENABLED;
+      await expect(service.upgradeToPartner({ sub: 'u1' }, shop)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(userRoleRepo.save).not.toHaveBeenCalled();
+    });
+  });
+});
+
+
+describe('Google response contract for consent-gated frontend analytics', () => {
+  it.each([true, false])('preserves confirmed is_new_user=%s without adding server tracking', async isNew => {
+    const user = { id: 'synthetic-user' };
+    const tokens = { accessToken: 'synthetic-access' };
+    const auth = { loginWithGoogle: jest.fn().mockResolvedValue({ user, tokens, is_new_user: isNew }) };
+    // Exercise response projection directly; routing/guards have separate coverage.
+    const controller = new AuthController(auth as unknown as AuthService, new AuthResetEmailLimiter());
+    await expect(controller.googleLogin({ id_token: 'synthetic-id-token' })).resolves.toEqual({
+      status: 'success', message: 'Login successful.', data: { user, tokens, is_new_user: isNew },
+    });
   });
 });

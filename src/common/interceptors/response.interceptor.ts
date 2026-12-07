@@ -9,6 +9,7 @@ import { Observable } from 'rxjs';
 import { map } from 'rxjs/operators';
 
 import { SKIP_RESPONSE_ENVELOPE_KEY } from '../decorators/skip-response-envelope.decorator';
+import { stripPrivateFields } from '../security/private-fields';
 
 // Wrap all successful responses in the standard envelope
 // { status: 'success', message: 'OK', data: <original> }
@@ -25,10 +26,11 @@ export class ResponseInterceptor implements NestInterceptor {
     ]);
 
     if (shouldSkip) {
-      return next.handle();
+      return next.handle().pipe(map((data) => stripPrivateFields(data)));
     }
 
     return next.handle().pipe(
+      map((data) => stripPrivateFields(data)),
       map((data) => {
         // Avoid wrapping 204 No Content responses
         const statusCode = res?.statusCode;
