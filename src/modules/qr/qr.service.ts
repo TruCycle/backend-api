@@ -270,6 +270,7 @@ export class QrService {
         throw new ConflictException('Item is not pending a donor drop-off');
       }
 
+      const transitioned = action === 'reject' || item.status === ItemStatus.PENDING_DROPOFF;
       if (action === 'accept') {
         if (item.status === ItemStatus.PENDING_DROPOFF) {
           item.status = ItemStatus.AWAITING_COLLECTION;
@@ -284,6 +285,7 @@ export class QrService {
       const scanEvents = await fetchScanEvents(manager, item.id);
 
       const response: Record<string, unknown> = {
+        transitioned,
         scan_result: action === 'reject' ? 'rejected' : 'accepted',
         scan_type: ScanType.DROP_OFF_IN,
         item_status: item.status,
