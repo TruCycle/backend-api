@@ -79,15 +79,17 @@ pg_restore --list trucycle-pre-release-*.dump | head
 Run against production with a lock timeout, from the backend release-candidate checkout:
 
 ```bash
-PGOPTIONS='-c lock_timeout=5s' npm run migration:run -- --apply --expect AddGoogleAuthToUser1700000000027,FoundItemLifecycle1700000000028,CreateAuthSessions1700000000029,CreateAuthRateCounters1700000000030,CreateAuthResetEmailCounters1700000000031,CreateMessageReadReceipts1700000000032,CreatePrivateMessageAttachments1700000000033,AllowRefreshRateCounter1700000000034,CreateAuthEmailOutbox1700000000035,BackfillMessageReadReceipts1700000000036,CreateHandoffTokensAndCustodyEvents1700000000037
+PGOPTIONS='-c lock_timeout=5s' npm run migration:run -- --apply --expect AddGoogleAuthToUser1700000000027,FoundItemLifecycle1700000000028,CreateAuthSessions1700000000029,CreateAuthRateCounters1700000000030,CreateAuthResetEmailCounters1700000000031,CreateMessageReadReceipts1700000000032,CreatePrivateMessageAttachments1700000000033,AllowRefreshRateCounter1700000000034,CreateAuthEmailOutbox1700000000035,BackfillMessageReadReceipts1700000000036,CreateHandoffTokensAndCustodyEvents1700000000037,CreateRequestRateCounters1700000000038,AddResetOtpFailedAttempts1700000000039
 ```
 
-**Release 2 must be applied first.** `--expect` fails closed: it must match the pending list exactly, or nothing runs. If release 2's migrations (027–036) are not yet applied, apply them first in their own window, using release 2's list without `CreateHandoffTokensAndCustodyEvents1700000000037`. Then apply release 3 with `--expect CreateHandoffTokensAndCustodyEvents1700000000037` alone. Applying the full 027–037 list in one run is only for a ledger at 026 that is taking both releases together.
+**Release 2 must be applied first.** `--expect` fails closed: it must match the pending list exactly, or nothing runs. If release 2's migrations (027–036) are not yet applied, apply them first in their own window, using release 2's list without 037, 038 and 039. Then apply release 3 with `--expect` set to 037, 038 and 039 alone. Applying the full 027–039 list in one run is only for a ledger at 026 that is taking both releases together.
+
+**037, 038 and 039 go together.** The ledger must be a gapless prefix of the registered history, so 039 (BE#34, reset-code budget) cannot be applied without 037 (BE#18) and 038 (BE#25) before it. This holds even while `HANDOFF_V2_ENABLED` is off and `REQUEST_RATE_LIMITS` is unset. `/health/ready` always requires 039, so a deploy that includes BE#34 needs all three applied first.
 
 Release 3 alone, with the ledger at 036:
 
 ```bash
-PGOPTIONS='-c lock_timeout=5s' npm run migration:run -- --apply --expect CreateHandoffTokensAndCustodyEvents1700000000037
+PGOPTIONS='-c lock_timeout=5s' npm run migration:run -- --apply --expect CreateHandoffTokensAndCustodyEvents1700000000037,CreateRequestRateCounters1700000000038,AddResetOtpFailedAttempts1700000000039
 ```
 
 This list assumes the ledger ends at **026**. If it ends at 027, drop the first name. That case was not rehearsed, so rehearse it locally first.
@@ -97,7 +99,7 @@ Run the CLI **as the backend's runtime database role**, or as a role whose table
 Then check:
 
 ```sql
-SELECT name FROM public.migrations ORDER BY "timestamp" DESC LIMIT 1;  -- CreateHandoffTokensAndCustodyEvents1700000000037
+SELECT name FROM public.migrations ORDER BY "timestamp" DESC LIMIT 1;  -- AddResetOtpFailedAttempts1700000000039
 ```
 
 The current production code keeps serving on the migrated schema, with sync off. This was rehearsed.
@@ -170,8 +172,8 @@ GitHub did not start the `pull_request` CI run for `6ce3e61`, a docs-only commit
 **Apply 037 before deploying #18 (recommended).** `/health/ready` requires every registered migration, with one exception: while `HANDOFF_V2_ENABLED` is off (or `HANDOFF_TOKEN_SECRET` is missing), it does not require `CreateHandoffTokensAndCustodyEvents1700000000037`. So a deploy that misses 037 still passes readiness while the flag is off. It returns 503 as soon as the flag is on and 037 is pending. Any other pending migration still fails readiness. The recommended order is:
 
 1. Take a fresh `pg_dump` (§2).
-2. Apply `CreateHandoffTokensAndCustodyEvents1700000000037`. If release 2 (027–036) is not yet applied, apply it first; see the note in §2.
-3. Check the ledger top is `CreateHandoffTokensAndCustodyEvents1700000000037`, and that `handoff_token` and `item_custody_event` exist with `rowsecurity = t`.
+2. Apply `CreateHandoffTokensAndCustodyEvents1700000000037`, `CreateRequestRateCounters1700000000038` and `AddResetOtpFailedAttempts1700000000039` (one `--expect` list; see §2). If release 2 (027–036) is not yet applied, apply it first; see the note in §2.
+3. Check the ledger top is `AddResetOtpFailedAttempts1700000000039`, and that `handoff_token` and `item_custody_event` exist with `rowsecurity = t`.
 4. Deploy #18 with `HANDOFF_V2_ENABLED` unset. There is no behaviour change, and `/health/ready` should return 200.
 5. Later, once frontend F3 is live: set `HANDOFF_TOKEN_SECRET` (at least 32 characters) and then `HANDOFF_V2_ENABLED=true`.
 
@@ -182,6 +184,7 @@ GitHub did not start the `pull_request` CI run for `6ce3e61`, a docs-only commit
   - Items with a drop-off shop always keep the item-id QR that shop intake scans.
   - To restore item-id images, regenerate them with the flag off, or call `generateAndUploadItemQrPng(itemId)` without an item scope.
 - **037 was edited in place before release.** Production is at 036, so it has never run any version of 037. Any staging or rehearsal database that applied an earlier 037 must be reset (restored to 036) and re-migrated before the flag is turned on there.
+- **039 was also edited in place before release** (it gained `reset_otp_window_started_at`). `IF NOT EXISTS` does not help a database whose ledger already lists 039, because the migration will not run again. Any staging or rehearsal database that applied the earlier 039 must be reset to 038 and re-migrated.
 
 ### Manual confirm path and the custody log
 

@@ -8,6 +8,7 @@ import { PasswordService } from '../../common/security/password.service';
 import { EmailService } from '../notifications/email.service';
 import { Role, RoleCode } from '../users/role.entity';
 import { UserRole } from '../users/user-role.entity';
+import { USER_SELECT_WITH_CREDENTIALS } from '../users/user-credentials';
 import { User, UserStatus } from '../users/user.entity';
 import { Shop } from '../shops/shop.entity';
 import { KycProfile } from '../users/kyc-profile.entity';
@@ -116,6 +117,114 @@ describe('AuthService', () => {
     expect(attempts.map(attempt => attempt.status).sort()).toEqual(['fulfilled', 'rejected']);
     expect(row.resetOtpHash).toBeNull();
     expect(userRepo.findOne).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_write' } }));
+  });
+
+  describe('reset code attempt budget per account (SEC-TC-REL-04)', () => {
+    const DAY = 24 * 60 * 60_000;
+    // Honours select:false like TypeORM: the hidden credential columns load only when asked for.
+    function selected(row: any, select: any) {
+      const copy = { ...row };
+      if (select?.passwordHash !== true) delete copy.passwordHash;
+      if (select?.resetOtpHash !== true) delete copy.resetOtpHash;
+      return copy;
+    }
+    // One stored user row; every read sees it, writes change it.
+    async function storedRow(changes: Record<string, unknown> = {}) {
+      const row: any = {
+        id: 'u1', email: 'a@b.com', status: UserStatus.ACTIVE, passwordHash: 'old-hash',
+        resetOtpHash: await password.hash('123456'), resetOtpExpiresAt: new Date(Date.now() + 60_000),
+        resetOtpFailedAttempts: 0, resetOtpWindowStartedAt: null, ...changes,
+      };
+      userRepo.findOne.mockImplementation(async ({ select }: any) => selected(row, select));
+      userRepo.update.mockImplementation(async (_id: string, update: any) => { Object.assign(row, update); });
+      userRepo.save.mockImplementation(async (update: any) => { Object.assign(row, update); return update; });
+      return row;
+    }
+    const wrong = () => service.resetPassword('a@b.com', '000000', 'NewPassword123!');
+    const right = (code = '123456') => service.resetPassword('a@b.com', code, 'NewPassword123!');
+
+    it('counts wrong codes per account across new codes; after 10 even the right code gets the same 401', async () => {
+      const row = await storedRow();
+      for (let attempt = 1; attempt <= 5; attempt += 1) await expect(wrong()).rejects.toMatchObject({ status: 401, message: 'Invalid or expired OTP' });
+      expect(row.resetOtpFailedAttempts).toBe(5);
+      expect(row.resetOtpWindowStartedAt).toEqual(expect.any(Date));
+      // A new code does not reset the count.
+      await service.requestPasswordReset('a@b.com');
+      expect(row.resetOtpFailedAttempts).toBe(5);
+      row.resetOtpHash = await password.hash('654321');
+      for (let attempt = 6; attempt <= 10; attempt += 1) await expect(wrong()).rejects.toMatchObject({ status: 401 });
+      expect(row.resetOtpFailedAttempts).toBe(10);
+      const attempt = right('654321');
+      await expect(attempt).rejects.toBeInstanceOf(UnauthorizedException);
+      await expect(attempt).rejects.toMatchObject({ status: 401, message: 'Invalid or expired OTP' });
+      expect(row.passwordHash).toBe('old-hash');
+      expect(row.resetOtpFailedAttempts).toBe(10);
+    });
+
+    it('accepts the right code after 9 wrong ones, and a successful reset clears the count and window', async () => {
+      const row = await storedRow();
+      for (let attempt = 1; attempt <= 9; attempt += 1) await expect(wrong()).rejects.toMatchObject({ status: 401 });
+      await right();
+      expect(row.passwordHash).not.toBe('old-hash');
+      expect(row.resetOtpHash).toBeNull();
+      expect(row.resetOtpFailedAttempts).toBe(0);
+      expect(row.resetOtpWindowStartedAt).toBeNull();
+    });
+
+    it('lets the account check codes again once the 24-hour window has passed', async () => {
+      const row = await storedRow({ resetOtpFailedAttempts: 10, resetOtpWindowStartedAt: new Date(Date.now() - DAY - 1_000) });
+      await expect(wrong()).rejects.toMatchObject({ status: 401 });
+      // A wrong code after the window starts a new window at 1.
+      expect(row.resetOtpFailedAttempts).toBe(1);
+      expect(new Date(row.resetOtpWindowStartedAt).getTime()).toBeGreaterThan(Date.now() - 60_000);
+      await right();
+      expect(row.passwordHash).not.toBe('old-hash');
+    });
+
+    it('still refuses inside the window, a minute before it ends', async () => {
+      const row = await storedRow({ resetOtpFailedAttempts: 10, resetOtpWindowStartedAt: new Date(Date.now() - DAY + 60_000) });
+      await expect(right()).rejects.toMatchObject({ status: 401, message: 'Invalid or expired OTP' });
+      expect(row.passwordHash).toBe('old-hash');
+    });
+
+    it('issuing a new code leaves the count and the window alone', async () => {
+      const started = new Date(Date.now() - 60_000);
+      const row = await storedRow({ resetOtpFailedAttempts: 3, resetOtpWindowStartedAt: started });
+      await service.requestPasswordReset('a@b.com');
+      expect(row.resetOtpFailedAttempts).toBe(3);
+      expect(row.resetOtpWindowStartedAt).toBe(started);
+      expect(row.resetOtpHash).toEqual(expect.any(String));
+    });
+
+    it('reads the count under the row lock with the explicit credential select', async () => {
+      await storedRow();
+      await expect(wrong()).rejects.toMatchObject({ status: 401 });
+      await right();
+      const locked = userRepo.findOne.mock.calls.filter(([options]: any[]) => options.lock);
+      expect(locked.length).toBeGreaterThanOrEqual(2);
+      for (const [options] of locked) {
+        expect(options).toMatchObject({ lock: { mode: 'pessimistic_write' } });
+        expect(options.select).toBe(USER_SELECT_WITH_CREDENTIALS);
+      }
+    });
+
+    it('a parallel burst of wrong codes gets at most 10 code checks', async () => {
+      const row = await storedRow();
+      const code = row.resetOtpHash;
+      const compare = jest.spyOn(PasswordService.prototype, 'compare');
+      // Model the row lock: transactions on the same row run one at a time.
+      const inline = (userRepo as any).manager.transaction;
+      let tail: Promise<unknown> = Promise.resolve();
+      (userRepo as any).manager = { transaction: (work: any) => { const run = tail.then(() => inline(work)); tail = run.catch(() => undefined); return run; } };
+      try {
+        const attempts = await Promise.allSettled(Array.from({ length: 25 }, () => wrong()));
+        expect(attempts.every((attempt) => attempt.status === 'rejected')).toBe(true);
+        expect(compare.mock.calls.filter(([, hash]) => hash === code)).toHaveLength(10);
+        expect(row.resetOtpFailedAttempts).toBe(10);
+      } finally {
+        compare.mockRestore();
+      }
+    });
   });
 
   describe('one-step password reset (D3)', () => {
