@@ -84,6 +84,52 @@ describe('LoginFailureBudget', () => {
     await expect(budget.refund(await budget.reserve('a@example.invalid', response()))).resolves.toBeUndefined();
   });
 
+  describe('clear (after a successful password reset)', () => {
+    it('does nothing while REQUEST_RATE_LIMITS is unset', async () => {
+      delete process.env.REQUEST_RATE_LIMITS;
+      const query = jest.fn();
+      await new LoginFailureBudget(db(query)).clear('a@example.invalid');
+      expect(query).not.toHaveBeenCalled();
+    });
+
+    it('removes every row of both tiers for the account, by the same digest the reservation used', async () => {
+      const query = jest.fn().mockResolvedValueOnce(reserved('29000010')).mockResolvedValueOnce(reserved('29001440')).mockResolvedValue([]);
+      const budget = new LoginFailureBudget(db(query));
+      await budget.reserve('a@example.invalid', response());
+      const digests = query.mock.calls.map((call) => call[1][1] as Buffer);
+      query.mockClear();
+      await budget.clear('  A@Example.Invalid ');
+      expect(query.mock.calls.map((call) => call[1])).toEqual([['login_failed', digests[0]], ['login_failed_day', digests[1]]]);
+      for (const [sql] of query.mock.calls) {
+        expect(sql).toMatch(/^DELETE FROM public\.request_rate_counter/);
+        expect(sql).toContain("subject_kind = 'account'");
+        expect(sql).not.toContain('UPDATE');
+      }
+      expect(JSON.stringify(query.mock.calls)).not.toContain('example');
+    });
+
+    it('never fails the reset: tries both tiers and logs one line without the email', async () => {
+      const query = jest.fn().mockRejectedValue(new Error('down a@example.invalid'));
+      await expect(new LoginFailureBudget(db(query)).clear('a@example.invalid')).resolves.toBeUndefined();
+      expect(query).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenCalledTimes(1);
+      const line = JSON.parse(warn.mock.calls[0][0]);
+      expect(line).toMatchObject({ event: 'request_rate_limit', operation: 'login_failed', scope: 'account', outcome: 'clear_failed' });
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('example');
+    });
+
+    it('clears the daily tier even when the 15-minute one fails', async () => {
+      const query = jest.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValue([]);
+      await new LoginFailureBudget(db(query)).clear('a@example.invalid');
+      expect(query.mock.calls.map((call) => call[1][0])).toEqual(['login_failed', 'login_failed_day']);
+    });
+
+    it('only touches windows that are still running, so the primary key can find them', () => {
+      const { clearStatement } = jest.requireActual('./login-failure-budget');
+      expect(clearStatement).toContain('window_minute >= floor(extract(epoch FROM clock_timestamp()))::bigint / 60');
+    });
+  });
+
   it('stores each row under the end minute of its window, so the 1-minute pruner leaves it until it expires', () => {
     const { reserveStatement } = jest.requireActual('./login-failure-budget');
     expect(reserveStatement).toContain('(second / 60 / $4 + 1) * $4');

@@ -296,6 +296,9 @@ export class AuthController {
   async resetPassword(@Body() dto: ResetPasswordDto, @Res({ passthrough: true }) response: Response) {
     await this.resetEmailLimiter.consume('reset_attempt', dto.email, response);
     await this.auth.resetPassword(dto.email, dto.otp, dto.new_password);
+    // Only reached when the reset succeeded: the owner's failed sign-ins
+    // (R3A-01) no longer lock the new password out.
+    await this.loginBudget.clear(dto.email);
     return { status: 'success', message: 'Password changed successfully.', data: null };
   }
 

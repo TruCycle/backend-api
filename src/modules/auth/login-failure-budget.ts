@@ -45,11 +45,20 @@ const refundStatement = `WITH gone AS (
 UPDATE public.request_rate_counter SET hits = hits - 1
 WHERE window_minute = $1::bigint AND operation = $2 AND subject_kind = 'account' AND subject_digest = $3 AND hits > 1`;
 
+// Removes an account's failures in one tier after a successful password reset.
+// Only windows still running: older rows are the pruner's, and the bound lets
+// the primary key (window_minute first) find the rows.
+export const clearStatement = `DELETE FROM public.request_rate_counter
+WHERE window_minute >= floor(extract(epoch FROM clock_timestamp()))::bigint / 60
+  AND operation = $1 AND subject_kind = 'account' AND subject_digest = $2`;
+
 export type LoginBudgetTicket = ReadonlyArray<{ windowEnd: string; operation: string; digest: Buffer }>;
+
+const normalise = (email: string) => email.trim().toLowerCase();
 
 const logger = new Logger('LoginFailureBudget');
 const lastEvent = new Map<string, number>();
-function report(outcome: 'limited' | 'unavailable' | 'refund_failed') {
+function report(outcome: 'limited' | 'unavailable' | 'refund_failed' | 'clear_failed') {
   const now = Date.now();
   const last = lastEvent.get(outcome);
   if (last !== undefined && now >= last && now - last < 60_000) return;
@@ -70,7 +79,7 @@ export class LoginFailureBudget {
   // Fails closed (503) like the other auth budgets.
   async reserve(email: string, response: Response): Promise<LoginBudgetTicket | undefined> {
     if (!this.limiter.enabled) return undefined;
-    const account = email.trim().toLowerCase();
+    const account = normalise(email);
     const ticket: Array<{ windowEnd: string; operation: string; digest: Buffer }> = [];
     for (const tier of tiers) {
       const digest = this.limiter.digest(tier.operation, 'account', account);
@@ -109,5 +118,23 @@ export class LoginFailureBudget {
         report('refund_failed');
       }
     }
+  }
+
+  // Called after a successful password reset, so the owner can sign in with
+  // the new password straight away. Never fails the reset: if a tier cannot be
+  // cleared, its failures still count until the window ends, and one line
+  // (no email, no digest) is logged.
+  async clear(email: string): Promise<void> {
+    if (!this.limiter.enabled) return;
+    const account = normalise(email);
+    let failed = false;
+    for (const tier of tiers) {
+      try {
+        await this.database?.query(clearStatement, [tier.operation, this.limiter.digest(tier.operation, 'account', account)]);
+      } catch {
+        failed = true;
+      }
+    }
+    if (failed) report('clear_failed');
   }
 }
