@@ -12,6 +12,7 @@ import { AuthResetEmailLimiter } from '../../src/modules/auth/auth-rate-limit.gu
 import { AuthSessionsService } from '../../src/modules/auth/auth-sessions.service';
 import { AuthController } from '../../src/modules/auth/auth.controller';
 import { AuthService } from '../../src/modules/auth/auth.service';
+import { LoginFailureBudget } from '../../src/modules/auth/login-failure-budget';
 import { FoundItemsController } from '../../src/modules/found-items/found-items.controller';
 import { FoundItemsService } from '../../src/modules/found-items/found-items.service';
 import { ItemGeocodingService } from '../../src/modules/items/item-geocoding.service';
@@ -73,6 +74,7 @@ describe('POST /auth/verify', () => {
     app = await boot([AuthController], [
       AuthService,
       AuthResetEmailLimiter,
+      { provide: LoginFailureBudget, useValue: {} },
       PasswordService,
       { provide: JwtService, useValue: jwt },
       { provide: EmailService, useValue: { sendEmail: jest.fn().mockResolvedValue({ status: 'accepted' }) } },

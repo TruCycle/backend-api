@@ -1,6 +1,7 @@
 import { DataSource } from 'typeorm';
 
 import { RequestRateLimiter } from '../../src/common/security/request-rate-limit';
+import { LoginFailureBudget } from '../../src/modules/auth/login-failure-budget';
 import { CreateRequestRateCounters1700000000038 } from '../../src/database/migrations/1700000000038-CreateRequestRateCounters';
 
 // Runs the real counter SQL against a throwaway Postgres. Skipped unless
@@ -58,5 +59,35 @@ run('request_rate_counter against Postgres (throwaway database only)', () => {
     expect(left[0].stale).toBe(0);
     const current = await db.query("SELECT count(*)::int AS n FROM public.request_rate_counter WHERE operation = 'message_send'");
     expect(current[0].n).toBe(3);
+  });
+
+  it('clears an account\'s failed sign-ins in both tiers after a reset, and nothing else', async () => {
+    const budget = new LoginFailureBudget(db);
+    const response = { setHeader: jest.fn() } as never;
+    const tickets = [];
+    for (let i = 0; i < 10; i++) tickets.push(await budget.reserve('locked@example.invalid', response));
+    await expect(budget.reserve('locked@example.invalid', response)).rejects.toMatchObject({ status: 429 });
+    for (let i = 0; i < 3; i++) await budget.reserve('other@example.invalid', response);
+    await limiter.consume('message_send', { account: 'busy' }, 'fail_open');
+    const count = async () => (await db.query(
+      `SELECT operation, subject_kind, hits FROM public.request_rate_counter ORDER BY operation, subject_kind, hits`));
+    expect(await count()).toEqual([
+      { operation: 'login_failed', subject_kind: 'account', hits: 3 },
+      { operation: 'login_failed', subject_kind: 'account', hits: 10 },
+      { operation: 'login_failed_day', subject_kind: 'account', hits: 3 },
+      { operation: 'login_failed_day', subject_kind: 'account', hits: 10 },
+      { operation: 'message_send', subject_kind: 'account', hits: 1 },
+    ]);
+    await budget.clear('Locked@Example.Invalid');
+    expect(await count()).toEqual([
+      { operation: 'login_failed', subject_kind: 'account', hits: 3 },
+      { operation: 'login_failed_day', subject_kind: 'account', hits: 3 },
+      { operation: 'message_send', subject_kind: 'account', hits: 1 },
+    ]);
+    // A sign-in that was in flight during the reset hands back a slot that is
+    // already gone: nothing happens.
+    await budget.refund(tickets[0]);
+    expect(await count()).toHaveLength(3);
+    await expect(budget.reserve('locked@example.invalid', response)).resolves.toHaveLength(2);
   });
 });
