@@ -34,7 +34,7 @@ The shift log for this repo. Any agent (Claude, Codex, Cursor, Gemini or other) 
 
 **State:** `main` at `7bb68c5` (merge of BE#25). Production is healthy. Flags on: `HANDOFF_V2_ENABLED`, `REQUEST_RATE_LIMITS` (backend); `VITE_HANDOFF_V2` (frontend).
 
-**Open PRs (last checked 7 Dec; confirm on GitHub):** BE#19 (QA cleanup route) and BE#12, both waiting for a decision.
+**Open PRs (checked 8 Dec 17:20):** BE#19 (QA fixture cleanup route, draft, flag-gated) waits for the owner's decision. BE#12 was closed without merge.
 
 **Blockers:** none for the redesign. End-to-end handoff on production needs two real accounts (silo Q).
 
@@ -44,7 +44,6 @@ The shift log for this repo. Any agent (Claude, Codex, Cursor, Gemini or other) 
 3. Silo A after-release tasks: alert destination, expiry sweep schedule, regenerate stored QR images, point staging at `main`.
 
 **Waiting on the owner:**
-- Open the frontend footer-strip PR (branch `silo-f/strip-pr-footer`).
 - Watch refused sign-ins (429) and account lockouts for 48 hours.
 - Sign-off for each redesign slice from its screenshots.
 
