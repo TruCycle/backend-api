@@ -227,7 +227,7 @@ describe('Migration release boundary (no database or migration imports)', () => 
     });
     const tracked = readdirSync(path.join(repoRoot, 'src/database/migrations')).filter((file) => /^\d{13}-.+\.ts$/.test(file)).sort();
     expect(paths).toEqual(tracked);
-    expect(paths).toHaveLength(37);
+    expect(paths).toHaveLength(39);
     const app = readFileSync(path.join(repoRoot, 'src/app.module.ts'), 'utf8');
     const runner = readFileSync(path.join(repoRoot, 'src/scripts/run-migrations.ts'), 'utf8');
     expect(app).toContain('migrations: migrationRegistry');
@@ -270,5 +270,35 @@ describe('Handoff v2 schema boundary (source only)', () => {
     expect(source).toContain('REVOKE ALL ON TABLE public.item_custody_event FROM PUBLIC');
     expect(source).toContain('throw new Error');
     expect(source).not.toMatch(/\btoken\s+text\b|\bcode\s+text\b|GRANT\s|CREATE POLICY|DROP TABLE|DELETE FROM|UPDATE public\./i);
+  });
+});
+
+describe('Request rate counter schema boundary (source only)', () => {
+  it('stores only keyed digests, keeps the table private, and fails rollback closed', () => {
+    const source = readFileSync(path.join(repoRoot, 'src/database/migrations/1700000000038-CreateRequestRateCounters.ts'), 'utf8');
+    expect(source).toContain('CREATE TABLE public.request_rate_counter');
+    expect(source).toContain("operation text NOT NULL CHECK (operation ~ '^[a-z_]{1,32}$')");
+    expect(source).toContain("subject_kind text NOT NULL CHECK (subject_kind IN ('ip', 'account'))");
+    expect(source).toContain('subject_digest bytea NOT NULL CHECK (octet_length(subject_digest) = 32)');
+    expect(source).toContain('PRIMARY KEY (window_minute, operation, subject_kind, subject_digest)');
+    expect(source).toContain('ALTER TABLE public.request_rate_counter ENABLE ROW LEVEL SECURITY');
+    expect(source).toContain('REVOKE ALL ON TABLE public.request_rate_counter FROM PUBLIC');
+    for (const role of ['anon', 'authenticated', 'service_role']) {
+      expect(source).toContain(`REVOKE ALL ON TABLE public.request_rate_counter FROM ${role}`);
+    }
+    expect(source).toContain('throw new Error');
+    expect(source).not.toMatch(/\b(?:ip|address|email|user_id|account_id)\s+(?:text|inet|uuid)\b|GRANT\s|CREATE POLICY|DROP TABLE|DELETE FROM|UPDATE public\./i);
+  });
+});
+
+describe('Reset code attempt counter schema boundary (source only)', () => {
+  it('adds a non-null count and a nullable window start, touches no other data, and fails rollback closed', () => {
+    const source = readFileSync(path.join(repoRoot, 'src/database/migrations/1700000000039-AddResetOtpFailedAttempts.ts'), 'utf8');
+    expect(source).toContain('ALTER TABLE public."user" ADD COLUMN IF NOT EXISTS reset_otp_failed_attempts integer NOT NULL DEFAULT 0');
+    expect(source).toContain('CHECK (reset_otp_failed_attempts >= 0)');
+    expect(source).toContain('ALTER TABLE public."user" ADD COLUMN IF NOT EXISTS reset_otp_window_started_at timestamptz');
+    expect(source).not.toMatch(/reset_otp_window_started_at timestamptz NOT NULL/);
+    expect(source).toContain('throw new Error');
+    expect(source).not.toMatch(/DROP\s|DELETE FROM|UPDATE public\.|GRANT\s|CREATE POLICY/i);
   });
 });

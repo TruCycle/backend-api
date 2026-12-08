@@ -2,6 +2,7 @@ import { Body, Controller, ForbiddenException, Get, Param, Patch, Req, UseGuards
 import { ApiBearerAuth, ApiBody, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { LimitRequests } from '../../common/security/request-rate-limit';
 
 import { UpdateProfileImageDto } from './dto/update-profile-image.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
@@ -45,6 +46,7 @@ export class UsersController {
       },
     },
   })
+  @LimitRequests('profile_update')
   async updateProfileImage(@Req() req: any, @Body() dto: UpdateProfileImageDto) {
     const userId = req?.user?.sub;
     return this.users.updateProfileImage(userId, dto.profileImageUrl);
@@ -63,6 +65,7 @@ export class UsersController {
       },
     },
   })
+  @LimitRequests('profile_update')
   async updateProfile(@Req() req: any, @Body() dto: UpdateProfileDto) {
     const userId = req?.user?.sub;
     return this.users.updateProfile(userId, dto);

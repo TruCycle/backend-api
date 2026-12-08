@@ -6,6 +6,8 @@ const PRIVATE_KEYS = new Set([
   'passwordHash', 'password_hash',
   'resetOtpHash', 'reset_otp_hash',
   'resetOtpExpiresAt', 'reset_otp_expires_at',
+  'resetOtpFailedAttempts', 'reset_otp_failed_attempts',
+  'resetOtpWindowStartedAt', 'reset_otp_window_started_at',
   'googleId', 'google_id',
 ]);
 

@@ -38,6 +38,14 @@ describe('stripPrivateFields', () => {
     expect(output.createdAt).toBe(when);
     expect(output.nested[0].donor).toEqual({ id: 'd' });
   });
+
+  it('removes the reset-code attempt count and its window start, in camel and snake case', () => {
+    const output = stripPrivateFields({
+      id: 'u1', resetOtpFailedAttempts: 3, reset_otp_failed_attempts: 3,
+      resetOtpWindowStartedAt: new Date(0), reset_otp_window_started_at: new Date(0),
+    });
+    expect(output).toEqual({ id: 'u1' });
+  });
 });
 
 describe('stripPrivateFields edge cases', () => {
