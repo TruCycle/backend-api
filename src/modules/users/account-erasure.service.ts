@@ -52,18 +52,33 @@ export class AccountErasureService {
     } catch {
       return null;
     }
-    if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'res.cloudinary.com') {
+    if (
+      parsed.protocol !== 'https:' ||
+      parsed.hostname.toLowerCase() !== 'res.cloudinary.com' ||
+      parsed.username ||
+      parsed.password ||
+      parsed.port
+    ) {
       return null;
     }
     const prefix = `/${cloudName}/image/upload/`;
     if (!parsed.pathname.startsWith(prefix)) return null;
-    let rest = parsed.pathname.slice(prefix.length);
-    rest = rest.replace(/^v\d+\//, '');
-    const withoutExtension = rest.replace(/\.[a-z0-9]+$/i, '');
-    if (!withoutExtension || withoutExtension.includes('..') || withoutExtension.startsWith('/')) {
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(parsed.pathname.slice(prefix.length));
+    } catch {
       return null;
     }
-    return decodeURIComponent(withoutExtension);
+    const withoutVersion = decoded.replace(/^v\d+\//, '');
+    const withoutExtension = withoutVersion.replace(/\.[a-z0-9]+$/i, '');
+    if (!withoutExtension || /[\x00-\x1f\x7f\\]/.test(withoutExtension)) {
+      return null;
+    }
+    const segments = withoutExtension.split('/');
+    if (segments.some((segment) => !segment || segment === '.' || segment === '..')) {
+      return null;
+    }
+    return withoutExtension;
   }
 
   async eraseAccount(userId: string, dto: DeleteAccountDto): Promise<AccountErasureResult> {

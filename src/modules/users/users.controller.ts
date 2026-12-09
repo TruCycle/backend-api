@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, Param, Patch, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, NotFoundException, Optional, Param, Patch, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -17,7 +17,7 @@ import { UsersService } from './users.service';
 export class UsersController {
   constructor(
     private readonly users: UsersService,
-    private readonly erasure: AccountErasureService,
+    @Optional() private readonly erasure?: AccountErasureService,
   ) {}
 
   @Get(':id/verification')
@@ -92,6 +92,7 @@ export class UsersController {
   })
   @LimitRequests('profile_update')
   async deleteMe(@Req() req: any, @Body() dto: DeleteAccountDto) {
+    if (!this.erasure) throw new NotFoundException();
     const userId = req?.user?.sub;
     return this.erasure.eraseAccount(userId, dto);
   }

@@ -211,6 +211,9 @@ describe('AccountErasureService (synthetic isolated mocks)', () => {
     });
     expect(unconfigured.media_cleanup).toBe('skipped_unconfigured');
 
+    storedUser!.profileImageUrl = 'https://res.cloudinary.com/trucycle-test/image/upload/v1700000/avatars/user-1.jpg';
+    storedUser!.status = UserStatus.ACTIVE;
+    storedUser!.passwordHash = '$2b$10$hashedpassword';
     process.env.CLOUDINARY_API_KEY = 'test-key';
     (cloudinary.uploader.destroy as jest.Mock).mockRejectedValue(new Error('network error'));
     const failed = await service.eraseAccount('11111111-1111-4111-8111-111111111111', {
@@ -220,10 +223,13 @@ describe('AccountErasureService (synthetic isolated mocks)', () => {
     expect(failed.media_cleanup).toBe('failed');
   });
 
-  it('ignores non-matching or traversal Cloudinary URLs without calling destroy', () => {
+  it('ignores non-matching, encoded-traversal, or malformed Cloudinary URLs without throwing', () => {
     expect(service.extractCloudinaryPublicId('https://evil.example/trucycle-test/image/upload/a.jpg', 'trucycle-test')).toBeNull();
     expect(service.extractCloudinaryPublicId('https://res.cloudinary.com/other/image/upload/a.jpg', 'trucycle-test')).toBeNull();
     expect(service.extractCloudinaryPublicId('https://res.cloudinary.com/trucycle-test/image/upload/../x.jpg', 'trucycle-test')).toBeNull();
+    expect(service.extractCloudinaryPublicId('https://res.cloudinary.com/trucycle-test/image/upload/%2e%2e%2fx.jpg', 'trucycle-test')).toBeNull();
+    expect(service.extractCloudinaryPublicId('https://res.cloudinary.com/trucycle-test/image/upload/%2fetc%2fpasswd.jpg', 'trucycle-test')).toBeNull();
+    expect(service.extractCloudinaryPublicId('https://res.cloudinary.com/trucycle-test/image/upload/100%bad.jpg', 'trucycle-test')).toBeNull();
     expect(service.extractCloudinaryPublicId('https://res.cloudinary.com/trucycle-test/image/upload/v9/qrs/item-1.png', 'trucycle-test')).toBe(
       'qrs/item-1',
     );
