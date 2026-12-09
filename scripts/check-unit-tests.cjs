@@ -24,6 +24,7 @@ const reviewedTests = [
   'src/modules/messages/messages-send-budget.spec.ts',
   'src/common/utils/postcode.spec.ts',
   'src/modules/users/users-profile-postcode.spec.ts',
+  'src/modules/users/account-erasure.spec.ts',
   'src/common/utils/safe-log.spec.ts',
   'src/common/utils/public-name.spec.ts',
   'src/common/utils/operational-log-privacy.spec.ts',

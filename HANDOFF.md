@@ -22,6 +22,32 @@ The shift log for this repo. Any agent (Claude, Codex, Cursor, Gemini or other) 
 
 ---
 
+## 2026-12-09 17:24 (UK) — Antigravity — silo C
+
+**Linear:** DEP-296
+
+**Done:**
+- Authored UK GDPR retention policy and vendor/table inventory in `doc/foundations/s05-gdpr-retention-and-erasure.md` (`HV-11`).
+- Implemented flag-gated `DELETE /users/me` (`ACCOUNT_ERASURE_ENABLED=false` default) in `src/modules/users/account-erasure.service.ts`, `delete-account.dto.ts`, `users.controller.ts`, and `users.module.ts` with transactional PII scrubbing, `AuthSessionsService.revokeAllInTransaction`, relational PII deletion, historical item anonymisation, admin/active-shop blocks, password reauthentication, and best-effort Cloudinary avatar cleanup.
+- Added isolated synthetic unit tests (`src/modules/users/account-erasure.spec.ts`) and rate-limit coverage (`DELETE /users/me` under `profile_update`).
+
+**State:** `main` at `210b935` (`BE#43` merged). Production healthy (`/health/ready` `200`). Staging `VISION_WORKER_URL` set (`DEP-314`).
+
+**Open PRs:** `BE#19` (draft); new Silo C GDPR erasure draft PR (`silo-c/gdpr-account-erasure`); `web-frontend` `FE#83` (conflict resolved, awaiting CI/merge) and upcoming Silo B `/shops` OSM PR.
+
+**Blockers:** `ACCOUNT_ERASURE_ENABLED` remains off until Ade approves enabling self-service erasure.
+
+**Next 3 actions:**
+1. Complete CI and independent security review for `silo-c/gdpr-account-erasure`.
+2. Obtain Ade's named merge approval for the GDPR PR and `/shops` OSM PR.
+3. Finish `DEP-314` Worker promotion once Ade sets `VISION_WORKER_SECRET` on Cloudflare and Railway staging.
+
+**Waiting on the owner:**
+- Named merge approval for `silo-c/gdpr-account-erasure` and `/shops` OSM PR once reviewed.
+- `VISION_WORKER_SECRET` entry for Cloudflare `imgrc` / `trucycle-vision-staging` and Railway staging (`DEP-314`).
+
+---
+
 ## 2026-12-09 16:25 (UK) — Antigravity — silo F, A, and Q
 
 **Linear:** DEP-300, DEP-315, DEP-304, DEP-305, DEP-312, DEP-314

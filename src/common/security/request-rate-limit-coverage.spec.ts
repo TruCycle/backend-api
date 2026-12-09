@@ -35,6 +35,7 @@ const covered: Array<[string, { prototype: object }, string, string]> = [
   ['POST /messages/rooms/:roomId/messages/general', MessagesController, 'sendGeneralMessage', 'message_send'],
   ['PATCH /users/me/profile', UsersController, 'updateProfile', 'profile_update'],
   ['PATCH /users/me/profile-image', UsersController, 'updateProfileImage', 'profile_update'],
+  ['DELETE /users/me', UsersController, 'deleteMe', 'profile_update'],
 ];
 
 // POST /messages/rooms/:roomId/messages/image is refused by MessageAttachmentsUnavailableGuard
