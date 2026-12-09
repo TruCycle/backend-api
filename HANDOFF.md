@@ -22,6 +22,30 @@ The shift log for this repo. Any agent (Claude, Codex, Cursor, Gemini or other) 
 
 ---
 
+## 2026-12-09 16:25 (UK) — Antigravity — silo F, A, and Q
+
+**Linear:** DEP-300, DEP-315, DEP-304, DEP-305, DEP-312, DEP-314
+
+**Done:**
+- Recorded Release 3 live production handoff v2 PASS (`method = qr` + `method = code`) and `TC-014` live two-account messaging PASS on `DEP-304` and `DEP-305`.
+- Audited production partner roles (`1` partner, `1` active shop `Àjọjẹlódùn` created 16 Apr 2026, `PARTNER_SELF_SIGNUP_ENABLED` off) for `DEP-312`, and Vision Worker parity (`POST https://imgrc.trucycle01.workers.dev` returned `400` instead of `401`) for `DEP-314`.
+- Opened governance PR `silo-f/governance-and-threat-model-records` (`doc/foundations/s09-token-cookie-threat-model.md`, `doc/release/deferred-decisions.md`).
+
+**State:** `main` at `3cb658f`. Production and staging both healthy on `3cb658f` (`/health/ready` `200`).
+
+**Open PRs:** BE#19 (draft), plus new PRs for `silo-f/governance-and-threat-model-records` and `web-frontend` `silo-h/handoff-rescued-analytics`.
+
+**Blockers:** Owner decisions on retention (`DEP-296`), cookie vs Bearer (`DEP-300`), legal wording (`DEP-307`), and `imgrc` Worker promotion (`DEP-314`).
+
+**Next 3 actions:**
+1. Merge approved Silo F and Silo H PRs once CI and independent review pass.
+2. Promote `imgrc` Vision Worker (`FE#28`) and close remaining `DEP-314` smoke checks.
+3. Close validated QA packages on Linear after owner confirms evidence table.
+
+**Waiting on the owner:**
+- Named merge approval for the Silo F and Silo H PRs once CI and review pass.
+- Decisions on `DEP-296`, `DEP-300`, `DEP-307`, `BE#19`, and `O-1`/`O-3`/`O-4`.
+
 ## 2026-12-09 11:52 (UK) — Antigravity — silo A
 
 **Linear:** DEP-301, DEP-304
