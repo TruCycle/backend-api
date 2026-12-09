@@ -255,6 +255,7 @@ export class AuthService {
       throw new UnauthorizedException('Use email and password for this email address');
     }
     let created = false;
+    let activated = false;
     let user: User;
     try {
       user = await this.users.manager.transaction(async manager => {
@@ -264,7 +265,11 @@ export class AuthService {
           ? await users.findOne({ where: { id: linked.id }, loadEagerRelations: false, lock })
           : await users.findOne({ where: { email }, loadEagerRelations: false, lock });
         if (linked && account?.googleId !== googleId) throw new UnauthorizedException('Use your existing sign-in method');
-        if (account) return this.updateGoogleAccount(manager, account, googleId, payload);
+        if (account) {
+          const outcome = await this.updateGoogleAccount(manager, account, googleId, payload, authoritativeEmail);
+          activated = outcome.activated;
+          return outcome.user;
+        }
 
         const saved = await users.save(users.create({
           email, firstName: payload.given_name, lastName: payload.family_name, googleId, status: UserStatus.ACTIVE,
@@ -285,15 +290,39 @@ export class AuthService {
       created = false;
     }
     const tokens = await this.sessions.create(user.id, { googleId });
-    if (created) await this.sendWelcomeEmail(user);
+    if (created || activated) await this.sendWelcomeEmail(user);
     return { user: await this.findUserWithRoles(user.id), tokens, is_new_user: created };
   }
 
-  private async updateGoogleAccount(manager: EntityManager, user: User, googleId: string,
-    profile: { given_name?: string; family_name?: string }): Promise<User> {
+  private async updateGoogleAccount(
+    manager: EntityManager,
+    user: User,
+    googleId: string,
+    profile: { given_name?: string; family_name?: string },
+    authoritativeEmail = false,
+  ): Promise<{ user: User; activated: boolean }> {
     if (user.googleId && user.googleId !== googleId) throw new UnauthorizedException('Use your existing sign-in method');
+    if (user.status === UserStatus.PENDING) {
+      // Only authoritative Google mailboxes (@gmail.com / Workspace hd) may activate a pending password row,
+      // and any unverified password/reset credentials set before verification must be wiped.
+      if (!authoritativeEmail || user.googleId) {
+        throw new UnauthorizedException('Account is not eligible for Google sign-in');
+      }
+      user.status = UserStatus.ACTIVE;
+      user.googleId = googleId;
+      user.passwordHash = null;
+      user.resetOtpHash = null;
+      user.resetOtpExpiresAt = null;
+      user.resetOtpFailedAttempts = 0;
+      user.resetOtpWindowStartedAt = null;
+      user.firstName = user.firstName || profile.given_name;
+      user.lastName = user.lastName || profile.family_name;
+      await manager.getRepository(User).save(user);
+      await this.sessions.revokeAllInTransaction(manager, user.id);
+      await this.authEmailOutbox?.discard(manager, user.id, 'verification');
+      return { user, activated: true };
+    }
     if (user.status !== UserStatus.ACTIVE) {
-      // A pending password account might have been created by somebody else.
       throw new UnauthorizedException('Account is not eligible for Google sign-in');
     }
     const firstName = user.firstName || profile.given_name;
@@ -304,7 +333,7 @@ export class AuthService {
       user.lastName = lastName;
       await manager.getRepository(User).save(user);
     }
-    return user;
+    return { user, activated: false };
   }
 
   private async findUserWithRoles(id: string) {
@@ -494,17 +523,23 @@ export class AuthService {
     }
 
     const hash = await this.passwordService.hash(newPassword);
-    await this.users.manager.transaction(async manager => {
+    const activated = await this.users.manager.transaction(async manager => {
       const users = manager.getRepository(User);
       const locked = await users.findOne({ where: { id: user.id }, select: USER_SELECT_WITH_CREDENTIALS, loadEagerRelations: false, lock: { mode: 'pessimistic_write' } });
       if (!locked || locked.email !== normalizedEmail || locked.status === UserStatus.DELETED || locked.status === UserStatus.SUSPENDED || locked.resetOtpHash !== acceptedOtpHash ||
           !locked.resetOtpExpiresAt || new Date(locked.resetOtpExpiresAt).getTime() <= Date.now()) throw new UnauthorizedException('Invalid or expired OTP');
+      const newlyActivated = locked.status === UserStatus.PENDING;
+      if (newlyActivated) locked.status = UserStatus.ACTIVE;
       locked.passwordHash = hash; locked.resetOtpHash = null; locked.resetOtpExpiresAt = null;
       locked.resetOtpFailedAttempts = 0; locked.resetOtpWindowStartedAt = null;
       await users.save(locked);
       await this.sessions.revokeAllInTransaction(manager, locked.id);
       await this.authEmailOutbox?.discard(manager, locked.id, 'password_reset');
+      if (newlyActivated) await this.authEmailOutbox?.discard(manager, locked.id, 'verification');
+      return newlyActivated;
     });
+
+    if (activated) await this.sendWelcomeEmail(user);
 
     // Optional: notify user about password change
     try {
