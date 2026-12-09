@@ -1,9 +1,11 @@
-import { Body, Controller, ForbiddenException, Get, Param, Patch, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, NotFoundException, Optional, Param, Patch, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { LimitRequests } from '../../common/security/request-rate-limit';
 
+import { AccountErasureService } from './account-erasure.service';
+import { DeleteAccountDto } from './dto/delete-account.dto';
 import { UpdateProfileImageDto } from './dto/update-profile-image.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { UsersService } from './users.service';
@@ -13,7 +15,10 @@ import { UsersService } from './users.service';
 @UseGuards(JwtAuthGuard)
 @Controller('users')
 export class UsersController {
-  constructor(private readonly users: UsersService) {}
+  constructor(
+    private readonly users: UsersService,
+    @Optional() private readonly erasure?: AccountErasureService,
+  ) {}
 
   @Get(':id/verification')
   @ApiOperation({ summary: 'Retrieve user verification status' })
@@ -69,5 +74,26 @@ export class UsersController {
   async updateProfile(@Req() req: any, @Body() dto: UpdateProfileDto) {
     const userId = req?.user?.sub;
     return this.users.updateProfile(userId, dto);
+  }
+
+  @Delete('me')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Erase current user account (flag-gated)' })
+  @ApiBody({ description: 'Account erasure confirmation payload', type: DeleteAccountDto })
+  @ApiOkResponse({
+    description: 'Account erased and sessions revoked',
+    schema: {
+      example: {
+        status: 'success',
+        message: 'OK',
+        data: { erased: true, user_id: 'user-id', media_cleanup: 'deleted' },
+      },
+    },
+  })
+  @LimitRequests('profile_update')
+  async deleteMe(@Req() req: any, @Body() dto: DeleteAccountDto) {
+    if (!this.erasure) throw new NotFoundException();
+    const userId = req?.user?.sub;
+    return this.erasure.eraseAccount(userId, dto);
   }
 }
