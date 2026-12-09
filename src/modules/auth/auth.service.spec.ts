@@ -376,7 +376,9 @@ describe('AuthService', () => {
 
   it.each([
     { email: 'existing@example.com', status: UserStatus.ACTIVE, linked: null },
-    { email: 'existing@gmail.com', status: UserStatus.PENDING, linked: null },
+    { email: 'existing@example.com', status: UserStatus.PENDING, linked: null },
+    { email: 'existing@gmail.com', status: UserStatus.SUSPENDED, linked: null },
+    { email: 'existing@gmail.com', status: UserStatus.DELETED, linked: null },
     { email: 'existing@gmail.com', status: UserStatus.ACTIVE, linked: 'different-google-subject' },
   ])('rejects an unsafe Google email match for $email in state $status', async ({ email, status, linked }) => {
     process.env.GOOGLE_CLIENT_ID = 'test-client-id';
@@ -391,6 +393,97 @@ describe('AuthService', () => {
     await expect(service.loginWithGoogle('token')).rejects.toThrow();
     expect(userRepo.save).not.toHaveBeenCalled();
     expect(sessions.create).not.toHaveBeenCalled();
+  });
+
+  it('activates a pending @gmail.com user on verified Google sign-in, wipes prior password/reset credentials, and sends welcome email', async () => {
+    process.env.GOOGLE_CLIENT_ID = 'test-client-id';
+    jest.spyOn<any, any>(service as any, 'getGoogleClient').mockReturnValue({
+      verifyIdToken: jest.fn().mockResolvedValue({
+        getPayload: () => ({
+          sub: 'google-pending-1',
+          email: 'pending@gmail.com',
+          email_verified: true,
+          given_name: 'Ada',
+          family_name: 'Lovelace',
+        }),
+      }),
+    });
+    const pendingRow: any = {
+      id: 'p1',
+      email: 'pending@gmail.com',
+      status: UserStatus.PENDING,
+      googleId: null,
+      passwordHash: 'unverified-signup-hash',
+      resetOtpHash: 'stale-otp-hash',
+      resetOtpExpiresAt: new Date(Date.now() + 60_000),
+      resetOtpFailedAttempts: 2,
+      resetOtpWindowStartedAt: new Date(),
+      firstName: null,
+      lastName: null,
+      createdAt: new Date(),
+    };
+    userRepo.findOne.mockImplementation(async ({ where }: any) => {
+      if (where?.googleId) return null;
+      if (where?.email === 'pending@gmail.com') return pendingRow;
+      if (where?.id === 'p1') return pendingRow;
+      return null;
+    });
+    userRepo.save.mockImplementation(async (x: any) => x);
+    userRoleRepo.find = jest.fn().mockResolvedValue([{ role: { code: RoleCode.CUSTOMER } }]);
+
+    const res = await service.loginWithGoogle('valid-google-id-token');
+    expect(pendingRow.status).toBe(UserStatus.ACTIVE);
+    expect(pendingRow.googleId).toBe('google-pending-1');
+    expect(pendingRow.passwordHash).toBeNull();
+    expect(pendingRow.resetOtpHash).toBeNull();
+    expect(pendingRow.resetOtpExpiresAt).toBeNull();
+    expect(pendingRow.resetOtpFailedAttempts).toBe(0);
+    expect(pendingRow.resetOtpWindowStartedAt).toBeNull();
+    expect(sessions.revokeAllInTransaction).toHaveBeenCalledWith(expect.anything(), 'p1');
+    expect(res.user.status).toBe(UserStatus.ACTIVE);
+    expect(res.tokens.accessToken).toBe('jwt-token');
+    const sendWelcome = (service as any).email.sendEmail as jest.Mock;
+    expect(sendWelcome).toHaveBeenCalledWith(expect.objectContaining({ to: 'pending@gmail.com', subject: 'Welcome to TruCycle' }));
+  });
+
+  it('activates a pending user on valid password reset OTP and rejects suspended or deleted users', async () => {
+    const otpHash = await password.hash('123456');
+    const pendingRow: any = {
+      id: 'p2',
+      email: 'pending-reset@b.com',
+      firstName: 'Pending',
+      status: UserStatus.PENDING,
+      passwordHash: 'old-hash',
+      resetOtpHash: otpHash,
+      resetOtpExpiresAt: new Date(Date.now() + 60_000),
+      resetOtpFailedAttempts: 1,
+      resetOtpWindowStartedAt: new Date(),
+    };
+    userRepo.findOne.mockImplementation(async () => ({ ...pendingRow }));
+    userRepo.update.mockImplementation(async (_id: string, update: any) => { Object.assign(pendingRow, update); });
+    userRepo.save.mockImplementation(async (x: any) => { Object.assign(pendingRow, x); return x; });
+
+    await service.resetPassword('pending-reset@b.com', '123456', 'NewPassword123!');
+    expect(pendingRow.status).toBe(UserStatus.ACTIVE);
+    expect(pendingRow.passwordHash).not.toBe('old-hash');
+    expect(pendingRow.resetOtpHash).toBeNull();
+    expect(sessions.revokeAllInTransaction).toHaveBeenCalledWith(expect.anything(), 'p2');
+    const sendEmailMock = (service as any).email.sendEmail as jest.Mock;
+    expect(sendEmailMock).toHaveBeenCalledWith(expect.objectContaining({ to: 'pending-reset@b.com', subject: 'Welcome to TruCycle' }));
+    expect(sendEmailMock).toHaveBeenCalledWith(expect.objectContaining({ to: 'pending-reset@b.com', subject: 'Your password has been reset' }));
+
+    for (const blockedStatus of [UserStatus.SUSPENDED, UserStatus.DELETED]) {
+      userRepo.save.mockClear();
+      userRepo.findOne.mockResolvedValue({
+        id: 'b1',
+        email: 'blocked@b.com',
+        status: blockedStatus,
+        resetOtpHash: otpHash,
+        resetOtpExpiresAt: new Date(Date.now() + 60_000),
+      });
+      await expect(service.resetPassword('blocked@b.com', '123456', 'NewPassword123!')).rejects.toThrow('Invalid or expired OTP');
+      expect(userRepo.save).not.toHaveBeenCalled();
+    }
   });
 
   it('returns the durable-session refresh result for the verified account', async () => {
