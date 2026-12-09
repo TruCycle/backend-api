@@ -1,3 +1,5 @@
+import { v2 as cloudinary } from 'cloudinary';
+
 import {
   BadRequestException,
   ConflictException,
@@ -6,7 +8,6 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { v2 as cloudinary } from 'cloudinary';
 import { DataSource } from 'typeorm';
 
 import { PasswordService } from '../../common/security/password.service';
@@ -71,7 +72,7 @@ export class AccountErasureService {
     }
     const withoutVersion = decoded.replace(/^v\d+\//, '');
     const withoutExtension = withoutVersion.replace(/\.[a-z0-9]+$/i, '');
-    if (!withoutExtension || /[\x00-\x1f\x7f\\]/.test(withoutExtension)) {
+    if (!withoutExtension || [...withoutExtension].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f || ch === '\\')) {
       return null;
     }
     const segments = withoutExtension.split('/');
