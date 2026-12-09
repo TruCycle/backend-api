@@ -11,6 +11,15 @@ import { ResponseInterceptor } from './common/interceptors/response.interceptor'
 import { setupApiDocs } from './common/security/api-docs';
 import { allowedOrigins, apiDocsEnabled } from './common/security/http-exposure';
 
+export function corsOptions(environment: NodeJS.ProcessEnv = process.env) {
+  return {
+    origin: allowedOrigins(environment),
+    credentials: false,
+    // Allow browser clients on trucycle.co.uk to read Retry-After on HTTP 429 responses.
+    exposedHeaders: ['Retry-After'],
+  };
+}
+
 // Everything main.ts applies to the HTTP app, in one place so tests boot the
 // same configuration rather than a copy of it.
 export function configureApp(app: NestExpressApplication, environment: NodeJS.ProcessEnv = process.env): void {
@@ -19,7 +28,7 @@ export function configureApp(app: NestExpressApplication, environment: NodeJS.Pr
   app.use(securityHeaders);
 
   // CORS: explicit origins only, never a wildcard (see http-exposure.ts).
-  app.enableCors({ origin: allowedOrigins(environment), credentials: false });
+  app.enableCors(corsOptions(environment));
 
   app.useGlobalPipes(
     new ValidationPipe({
