@@ -70,6 +70,8 @@ const reviewedTests = [
   'src/modules/reviews/reviews-integrity.spec.ts',
   'src/scripts/reset-credentials.spec.ts',
   'src/scripts/notify-credential-reset.spec.ts',
+  'src/modules/admin/qa-fixtures.spec.ts',
+  'src/testing/qa-fixtures-pg/disposable-pg-guard.spec.ts',
   'test/jwt-auth.guard.spec.ts',
 ];
 
