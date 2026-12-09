@@ -22,6 +22,30 @@ The shift log for this repo. Any agent (Claude, Codex, Cursor, Gemini or other) 
 
 ---
 
+## 2026-12-09 11:52 (UK) — Antigravity — silo A
+
+**Linear:** DEP-301, DEP-304
+
+**Done:**
+- Enabled `FOUND_ITEM_LIFECYCLE_SWEEP_ENABLED=true`, `AUTH_RATE_LIMITS`, `AUTH_RESET_EMAIL_LIMITS`, and `AUTH_RESET_EMAIL_LIMIT_KEY` on production `Backend API` and confirmed `GET /health/ready` returns `200`.
+- Applied migration `039` on staging Postgres and confirmed `trucycle_runtime` column access.
+- Exposed `Retry-After` in `corsOptions()` (`src/app-setup.ts`) with tests and added `doc/release/alerts-and-monitoring.md` (`BE#42`).
+
+**State:** `main` at `d7036cd`. Production healthy with rate limits and expiry sweep enabled.
+
+**Open PRs:** BE#19 (draft), BE#41 (draft, pending recovery), BE#42 (draft, CORS + alerts doc), FE#80 (draft, login inline resend).
+
+**Blockers:** Switching Railway `staging` `backend-api` branch from `staging/release-3` to `main` awaits Railway dashboard click (`O-2`).
+
+**Next 3 actions:**
+1. Merge approved BE#41, BE#42, and FE#80 after CI and independent review pass.
+2. Switch Railway `staging` `backend-api` branch to `main`.
+3. Complete live two-account handoff and messaging checks across Chrome and Edge.
+
+**Waiting on the owner:**
+- Click Allow on Chrome remote debugging prompt so Chrome can create `"QA Handoff Test — do not claim"`.
+- Named merge approval for BE#41, BE#42, and FE#80.
+
 ## 2026-12-08 16:45 (UK) — Claude (integration, owner's browser) — silo 0 and A
 
 **Linear:** DEP-304 (Release 3), DEP-301 (rate limits), DEP-290 (tracker)
