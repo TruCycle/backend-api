@@ -9,8 +9,8 @@ import type { MigrationInterface, QueryRunner } from 'typeorm';
  * `council_event_outbox` holds only Contract v1 event fields (`event_id` as `id`,
  * `type` as `event_type`, `occurred_at`, `council_id`, `zone_code`, `item_id`,
  * `actor_class`, `partner_org_id`, `channel`, `partner_route`, `material`,
- * `category`) plus `created_at` and `exported_at`. Resident names, emails,
- * phone numbers, street addresses, postcodes, and coordinates are never stored.
+ * `category`) plus `created_at` and `exported_at`. Resident names, contact
+ * details, and exact location details are never stored.
  *
  * Rollback: set COUNCIL_REPORTING_OUTBOX_ENABLED=false (or unset) and leave
  * reporting_in.council_event_outbox in place. Nothing writes or reads it while

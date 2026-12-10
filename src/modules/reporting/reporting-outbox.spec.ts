@@ -5,7 +5,7 @@ import { ClaimsService } from '../claims/claims.service';
 import { FoundItemClaim } from '../found-items/found-item-claim.entity';
 import { FoundItemObservation } from '../found-items/found-item-observation.entity';
 import { FoundItemReport } from '../found-items/found-item-report.entity';
-import { FoundItem, FoundItemStatus } from '../found-items/found-item.entity';
+import { FoundItem } from '../found-items/found-item.entity';
 import { FoundItemsService } from '../found-items/found-items.service';
 import { GamificationService } from '../gamification/gamification.service';
 import { Co2EstimationService } from '../items/co2-estimation.service';
@@ -137,10 +137,15 @@ describe('reporting-config and Contract v1 pure helpers', () => {
   });
 
   it('recordReportingEvent is a no-op when flag is off and enforces invariants when on', async () => {
-    const query = jest.fn(async () => []);
+    const calls: Array<[string, unknown[]]> = [];
+    const query = jest.fn(async (sql: string, params: unknown[] = []): Promise<any> => {
+      calls.push([sql, params]);
+      return [];
+    });
+    const runner = { query: query as unknown as EntityManager['query'] };
     await expect(
       recordReportingEvent(
-        { query },
+        runner,
         {
           type: 'item.listed',
           occurredAt: new Date('2026-12-10T10:00:00Z'),
@@ -156,7 +161,7 @@ describe('reporting-config and Contract v1 pure helpers', () => {
 
     await expect(
       recordReportingEvent(
-        { query },
+        runner,
         {
           type: 'handover.recorded',
           occurredAt: new Date('2026-12-10T10:00:00Z'),
@@ -171,7 +176,7 @@ describe('reporting-config and Contract v1 pure helpers', () => {
 
     await expect(
       recordReportingEvent(
-        { query },
+        runner,
         {
           type: 'flytipping.reported',
           occurredAt: new Date('2026-12-10T10:00:00Z'),
@@ -186,7 +191,7 @@ describe('reporting-config and Contract v1 pure helpers', () => {
       ),
     ).resolves.toBe(true);
     expect(query).toHaveBeenCalledTimes(1);
-    const params = query.mock.calls[0][1];
+    const params = calls[0]?.[1] ?? [];
     expect(params[1]).toBe('flytipping.reported');
     expect(params[3]).toBe('lambeth');
     expect(params[4]).toBe('e05000415');
