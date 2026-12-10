@@ -21,6 +21,7 @@ import {
   resolveReportingCategory,
   resolveReportingMaterial,
 } from '../reporting/reporting-outbox';
+import { resolveReportingZone } from '../reporting/zone-lookup';
 import { RoleCode } from '../users/role.entity';
 import { userHasRole } from '../users/role.utils';
 import { User, UserStatus } from '../users/user.entity';
@@ -235,11 +236,12 @@ export class ClaimsService {
       const updated = await claimRepo.save(claim);
       if (claim.item) {
         const { partnerRoute, partnerOrgId } = isPartnerRouteItem(claim.item);
+        const zone = resolveReportingZone(claim.item.latitude, claim.item.longitude);
         await recordReportingEvent(manager, {
           type: 'item.matched',
           occurredAt: updated.approvedAt ?? new Date(),
-          councilId: null,
-          zoneCode: null,
+          councilId: zone.councilId,
+          zoneCode: zone.zoneCode,
           itemId: claim.item.id,
           actorClass: await resolveActorClassInTransaction(manager, claim.item.donor),
           partnerOrgId,
@@ -535,11 +537,12 @@ export class ClaimsService {
     await recordScanEvent(manager, claim.item.id, ScanType.CLAIM_OUT, scanShopId, completionDate);
     const handoverActorClass = await resolveActorClassInTransaction(manager, claim.item?.donor);
     const handoverRoute = resolveHandoverChannel(claim.item, handoverActorClass);
+    const handoverZone = resolveReportingZone(claim.item?.latitude, claim.item?.longitude);
     await recordReportingEvent(manager, {
       type: 'handover.recorded',
       occurredAt: completionDate,
-      councilId: null,
-      zoneCode: null,
+      councilId: handoverZone.councilId,
+      zoneCode: handoverZone.zoneCode,
       itemId: claim.item.id,
       actorClass: handoverActorClass,
       partnerOrgId: handoverRoute.partnerOrgId,

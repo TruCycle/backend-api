@@ -22,6 +22,31 @@ The shift log for this repo. Any agent (Claude, Codex, Cursor, Gemini or other) 
 
 ---
 
+## 2026-12-10 12:18 (UK) — Antigravity — silo A
+
+**Linear:** DEP-341 (L2)
+
+**Done:**
+- Added pure TypeScript GeoJSON ward boundary parser and point-in-polygon zone lookup (`src/modules/reporting/zone-lookup.ts`, supporting `Polygon`/`MultiPolygon` rings, interior holes, edge checks, strict `sanitizeReportingCode` validation, and fail-closed file loading from optional `COUNCIL_WARD_BOUNDARIES_PATH`).
+- Wired `resolveReportingZone` inside the 5 transactional outbox seams in `ItemsService` (`createItem`, `deleteItem`), `ClaimsService` (`approveClaim`, `applyCompletion`), and `FoundItemsService.create`, performing zero disk reads when `COUNCIL_REPORTING_OUTBOX_ENABLED` is off and keeping coordinates/postcodes strictly inside `backend-api`.
+- Added offline unit tests (`src/modules/reporting/zone-lookup.spec.ts`, registered in `scripts/check-unit-tests.cjs`) proving polygon/hole/MultiPolygon/edge matching, invalid/missing boundary fail-closed behavior, and end-to-end `council_id`/`zone_code` population in `ItemsService` & `FoundItemsService`.
+
+**State:** `main` at `7d68549`. Production healthy (`GET /health/ready` `200`). Stacked branch `silo-a/l2-zone-lookup` on `silo-a/l1-reporting-outbox` (`BE#47`, `c2d5dae`); `node_modules` kept absent locally.
+
+**Open PRs:** `BE#19` (draft), `BE#45` (open), `BE#47` (`DEP-340` L1 ready), stacked PR `BE#48` (`DEP-341` L2 zone lookup).
+
+**Blockers:** None for L2 code; live council `council_id` / `zone_code` population awaits owner boundary file (`D-27`, `COUNCIL_WARD_BOUNDARIES_PATH`) and `BE#47` (`COUNCIL_REPORTING_OUTBOX_ENABLED`).
+
+**Next 3 actions:**
+1. Obtain Ade's named approval to merge `BE#47` (`DEP-340`) and `BE#48` (`DEP-341`) and run migration `040`.
+2. Supply official pilot council ward GeoJSON via `COUNCIL_WARD_BOUNDARIES_PATH` (`D-27`) and grant `trucycle_runtime` minimal outbox privileges before setting `COUNCIL_REPORTING_OUTBOX_ENABLED=true`.
+3. Close `DEP-341` after staging verification.
+
+**Waiting on the owner:**
+- Named merge approvals for `BE#47` (`DEP-340`) and `BE#48` (`DEP-341`), migration `040` application, and pilot GeoJSON ward file (`D-27`).
+
+---
+
 ## 2026-12-10 11:47 (UK) — Antigravity — silo A
 
 **Linear:** DEP-340 (L1 BE PR 2)
@@ -121,27 +146,3 @@ The shift log for this repo. Any agent (Claude, Codex, Cursor, Gemini or other) 
 **Waiting on the owner:**
 - Named merge approval for the Silo F and Silo H PRs once CI and review pass.
 - Decisions on `DEP-296`, `DEP-300`, `DEP-307`, `BE#19`, and `O-1`/`O-3`/`O-4`.
-
-## 2026-12-09 11:52 (UK) — Antigravity — silo A
-
-**Linear:** DEP-301, DEP-304
-
-**Done:**
-- Enabled `FOUND_ITEM_LIFECYCLE_SWEEP_ENABLED=true`, `AUTH_RATE_LIMITS`, `AUTH_RESET_EMAIL_LIMITS`, and `AUTH_RESET_EMAIL_LIMIT_KEY` on production `Backend API` and confirmed `GET /health/ready` returns `200`.
-- Applied migration `039` on staging Postgres and confirmed `trucycle_runtime` column access.
-- Exposed `Retry-After` in `corsOptions()` (`src/app-setup.ts`) with tests and added `doc/release/alerts-and-monitoring.md` (`BE#42`).
-
-**State:** `main` at `d7036cd`. Production healthy with rate limits and expiry sweep enabled.
-
-**Open PRs:** BE#19 (draft), BE#41 (merged `751198b`), BE#42 (ready, CORS + alerts doc), FE#80 (merged `42f44e2`).
-
-**Blockers:** Switching Railway `staging` `backend-api` branch from `staging/release-3` to `main` awaits Railway dashboard click (`O-2`).
-
-**Next 3 actions:**
-1. Merge approved BE#42 after CI passes on merge commit.
-2. Switch Railway `staging` `backend-api` branch to `main`.
-3. Complete live two-account handoff and messaging checks across Chrome and Edge.
-
-**Waiting on the owner:**
-- Click Allow on Chrome remote debugging prompt so Chrome can create `"QA Handoff Test — do not claim"`.
-

@@ -19,6 +19,7 @@ import {
   resolveReportingCategory,
   resolveReportingMaterial,
 } from '../reporting/reporting-outbox';
+import { resolveReportingZone } from '../reporting/zone-lookup';
 import { UserReview } from '../reviews/user-review.entity';
 import { Shop } from '../shops/shop.entity';
 import { KycProfile, KycStatus } from '../users/kyc-profile.entity';
@@ -740,11 +741,12 @@ export class ItemsService {
 
       const created = await itemRepo.save(entity);
       const { partnerRoute, partnerOrgId } = isPartnerRouteItem(created);
+      const zone = resolveReportingZone(created.latitude, created.longitude);
       await recordReportingEvent(manager, {
         type: 'item.listed',
         occurredAt: created.createdAt ?? new Date(),
-        councilId: null,
-        zoneCode: null,
+        councilId: zone.councilId,
+        zoneCode: zone.zoneCode,
         itemId: created.id,
         actorClass: resolveActorClass(user),
         partnerOrgId,
@@ -1249,13 +1251,14 @@ export class ItemsService {
       const actorClass = await resolveActorClassInTransaction(manager, item.donor);
       const material = resolveReportingMaterial(item.category);
       const category = resolveReportingCategory(item.category);
+      const zone = resolveReportingZone(item.latitude, item.longitude);
 
       await itemRepo.remove(item);
       await recordReportingEvent(manager, {
         type: 'item.withdrawn',
         occurredAt: new Date(),
-        councilId: null,
-        zoneCode: null,
+        councilId: zone.councilId,
+        zoneCode: zone.zoneCode,
         itemId,
         actorClass,
         partnerOrgId,
