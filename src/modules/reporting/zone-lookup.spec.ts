@@ -309,9 +309,9 @@ describe('zone-lookup integration in backend write seams (offline mocks)', () =>
     );
 
     await foundService.create(DONOR_UUID, {
-      title: 'Dumped bike',
+      title: 'Dumped kettle',
       description: 'Side path',
-      category: 'metal',
+      category: 'appliances',
       images: [],
       isFlyTipped: true,
       location: { latitude: 51.55, longitude: 0.3, postcode: 'E16 2RD', address: '99 Private Lane' },
