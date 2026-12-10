@@ -60,6 +60,7 @@ const reviewedTests = [
   'src/modules/items/item-geocoding.service.spec.ts',
   'src/modules/items/co2-estimation.service.spec.ts',
   'src/modules/rewards/rewards.service.spec.ts',
+  'src/modules/reporting/reporting-outbox.spec.ts',
   'src/modules/messages/messages-identity-privacy.spec.ts',
   'src/modules/handoff/handoff-crypto.spec.ts',
   'src/modules/handoff/handoff.service.spec.ts',

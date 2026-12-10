@@ -11,6 +11,13 @@ import { CustodyMethod, fetchHandoffMethods, handoffMethodKey } from '../claims/
 import { isHandoffV2Enabled } from '../handoff/handoff-config';
 import { NotificationsService } from '../notifications/notifications.service';
 import { QrImageService, itemQrContent } from '../qr/qr-image.service';
+import {
+  isPartnerRouteItem,
+  recordReportingEvent,
+  resolveActorClass,
+  resolveReportingCategory,
+  resolveReportingMaterial,
+} from '../reporting/reporting-outbox';
 import { UserReview } from '../reviews/user-review.entity';
 import { Shop } from '../shops/shop.entity';
 import { KycProfile, KycStatus } from '../users/kyc-profile.entity';
@@ -730,7 +737,21 @@ export class ItemsService {
         weightKg: dto.weightKg ?? null,
       });
 
-      return itemRepo.save(entity);
+      const created = await itemRepo.save(entity);
+      const { partnerRoute, partnerOrgId } = isPartnerRouteItem(created);
+      await recordReportingEvent(manager, {
+        type: 'item.listed',
+        occurredAt: created.createdAt ?? new Date(),
+        councilId: null,
+        zoneCode: null,
+        itemId: created.id,
+        actorClass: resolveActorClass(user),
+        partnerOrgId,
+        partnerRoute,
+        material: resolveReportingMaterial(created.category),
+        category: resolveReportingCategory(created.category),
+      });
+      return created;
     });
 
     // Attempt to generate and upload a QR PNG to Cloudinary.
@@ -1222,7 +1243,25 @@ export class ItemsService {
         throw new BadRequestException('Item can no longer be deleted safely');
       }
 
+      const itemId = item.id;
+      const { partnerRoute, partnerOrgId } = isPartnerRouteItem(item);
+      const actorClass = resolveActorClass(item.donor);
+      const material = resolveReportingMaterial(item.category);
+      const category = resolveReportingCategory(item.category);
+
       await itemRepo.remove(item);
+      await recordReportingEvent(manager, {
+        type: 'item.withdrawn',
+        occurredAt: new Date(),
+        councilId: null,
+        zoneCode: null,
+        itemId,
+        actorClass,
+        partnerOrgId,
+        partnerRoute,
+        material,
+        category,
+      });
     });
   }
 

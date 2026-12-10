@@ -37,6 +37,7 @@ import { BackfillMessageReadReceipts1700000000036 } from './migrations/170000000
 import { CreateHandoffTokensAndCustodyEvents1700000000037 } from './migrations/1700000000037-CreateHandoffTokensAndCustodyEvents';
 import { CreateRequestRateCounters1700000000038 } from './migrations/1700000000038-CreateRequestRateCounters';
 import { AddResetOtpFailedAttempts1700000000039 } from './migrations/1700000000039-AddResetOtpFailedAttempts';
+import { CreateReportingOutbox1700000000040 } from './migrations/1700000000040-CreateReportingOutbox';
 
 // Complete ordered history. Registration never authorises automatic execution.
 export const migrationRegistry = [
@@ -79,6 +80,7 @@ export const migrationRegistry = [
   CreateHandoffTokensAndCustodyEvents1700000000037,
   CreateRequestRateCounters1700000000038,
   AddResetOtpFailedAttempts1700000000039,
+  CreateReportingOutbox1700000000040,
 ];
 
 export const registeredMigrationNames = migrationRegistry.map((migration) => migration.name);

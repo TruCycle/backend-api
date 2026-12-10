@@ -22,6 +22,32 @@ The shift log for this repo. Any agent (Claude, Codex, Cursor, Gemini or other) 
 
 ---
 
+## 2026-12-10 11:47 (UK) — Antigravity — silo A
+
+**Linear:** DEP-340 (L1 BE PR 2)
+
+**Done:**
+- Merged approved `BE#46` (DEP-340 PR 1) to `main` (`7d68549`, `main` CI run `48538373111` passed, `/health/ready` `200`) and `CD#2` to `council-dashboard` `main` (`f3f8dd5`, `main` CI `48538361982` passed).
+- Created additive migration `1700000000040-CreateReportingOutbox.ts` (`reporting_in.council_event_outbox` with zero PII columns, Contract v1 check constraints, schema/table `REVOKE ALL`, RLS enabled, and fail-closed `down()`) and registered it in `src/database/migration-registry.ts`.
+- Added default-off flag `COUNCIL_REPORTING_OUTBOX_ENABLED` (`src/modules/reporting/reporting-config.ts`), gated migration `040` in `src/modules/health/readiness.ts` so `/health/ready` stays green until the flag is enabled, and wired transactional outbox writes (`src/modules/reporting/reporting-outbox.ts`) into `ItemsService.createItem`, `ItemsService.deleteItem`, `ClaimsService.approveClaim`, `ClaimsService.applyCompletion`, and `FoundItemsService.create` (`isFlyTipped`).
+- Added offline unit tests in `src/modules/reporting/reporting-outbox.spec.ts`, updated `migration-release.spec.ts` (length 40 + schema privacy boundary) and `readiness.spec.ts`, and registered `reporting-outbox.spec.ts` in `scripts/check-unit-tests.cjs`.
+
+**State:** `main` at `7d68549`. Production healthy (`GET /health/ready` `200`). Branch `silo-a/l1-reporting-outbox` pushed (`node_modules` kept absent on local PC).
+
+**Open PRs:** `BE#19` (draft), `BE#45` (open), new draft PR on `silo-a/l1-reporting-outbox` (`DEP-340` BE PR 2).
+
+**Blockers:** `COUNCIL_REPORTING_OUTBOX_ENABLED` remains off and migration `040` must be applied by Ade per `doc/release/merge-runbook.md` before enabling the flag.
+
+**Next 3 actions:**
+1. Verify GitHub Actions CI and fresh independent security/migration review pass on `DEP-340` BE PR 2.
+2. Obtain Ade's named merge approval for `DEP-340` BE PR 2 (`reporting_in` outbox + migration `040`) and apply migration `040` via owner runbook.
+3. Proceed to `DEP-341` (L2 zone assignment & backfill).
+
+**Waiting on the owner:**
+- Named merge approval for `DEP-340` BE PR 2 once CI and independent review pass, plus owner migration `040` application (`doc/release/merge-runbook.md`).
+
+---
+
 ## 2026-12-10 10:58 (UK) — Antigravity — silo A
 
 **Linear:** DEP-340 (L1 BE PR 1)
