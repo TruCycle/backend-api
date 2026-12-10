@@ -22,6 +22,30 @@ The shift log for this repo. Any agent (Claude, Codex, Cursor, Gemini or other) 
 
 ---
 
+## 2026-12-10 10:58 (UK) — Antigravity — silo A
+
+**Linear:** DEP-340 (L1 BE PR 1)
+
+**Done:**
+- Wrapped `ItemsService.createItem`, `ItemsService.deleteItem`, and `ClaimsService.approveClaim` in database transactions (`manager.transaction`) with Postgres-safe base-table `pessimistic_write` row locks and concurrent double-approval checks, keeping external geocoding, QR upload, CO2 estimation, and notifications outside transaction boundaries.
+- Added isolated offline unit tests in `src/modules/items/items-transactional-writes.spec.ts` and `src/modules/claims/claims-approve-transaction.spec.ts`, registered both in `scripts/check-unit-tests.cjs`, and updated `src/modules/items/items-donor-privacy.spec.ts` transaction mock.
+
+**State:** `main` at `65781b0`. Branch `silo-a/l1-transactional-writes` pushed; CI running on draft PR (`node_modules` kept absent on local PC).
+
+**Open PRs:** `BE#19` (draft), `BE#45` (open), new draft PR for `silo-a/l1-transactional-writes` (`DEP-340`).
+
+**Blockers:** None for BE PR 1. BE PR 2 (`reporting_in` outbox, flag off) needs migration `040` and contract confirmation (`DEP-340`, `DEP-341`).
+
+**Next 3 actions:**
+1. Verify GitHub Actions CI and independent review pass on `silo-a/l1-transactional-writes`.
+2. Obtain Ade's named merge approval for the `DEP-340` BE PR 1 and `CD#2`.
+3. Proceed to `DEP-340` BE PR 2 (additive migration `040` for `reporting_in` outbox behind a default-off flag) after BE PR 1 merges.
+
+**Waiting on the owner:**
+- Named merge approval for `DEP-340` BE PR 1 (and `CD#2` in `council-dashboard`) once CI and review pass.
+
+---
+
 ## 2026-12-09 17:24 (UK) — Antigravity — silo C
 
 **Linear:** DEP-296
@@ -121,32 +145,3 @@ The shift log for this repo. Any agent (Claude, Codex, Cursor, Gemini or other) 
 **Waiting on the owner:**
 - Named merge approval for the new draft PRs once CI and review are green.
 - Claim `"QA Handoff Test — do not claim"` in Edge (`ade.adedo@gmail.com`) and scan QR / enter 6-character code.
-
----
-
-## 2026-12-08 16:45 (UK) — Claude (integration, owner's browser) — silo 0 and A
-
-**Linear:** DEP-304 (Release 3), DEP-301 (rate limits), DEP-290 (tracker)
-
-**Done:**
-- Release 3 is live on production with its flags on. Full log: two comments on DEP-304 of 8 Dec.
-- Migrations 037, 038 and 039 applied by the owner. The ledger is at 39. The next free number is 040.
-- Merged to `main`: BE#18 and BE#25 (with BE#34 and BE#38); FE#30 (with FE#52, FE#57, FE#58). FE#53, FE#54 and FE#55 were merged earlier.
-- Smoke test passed: `/health/ready` ready; handoff routes need sign-in; the limiter counts sign-in attempts; the web app loads with no console errors.
-
-**State:** `main` at `7bb68c5` (merge of BE#25). Production is healthy. Flags on: `HANDOFF_V2_ENABLED`, `REQUEST_RATE_LIMITS` (backend); `VITE_HANDOFF_V2` (frontend).
-
-**Open PRs (checked 8 Dec 17:20):** BE#19 (QA fixture cleanup route, draft, flag-gated) waits for the owner's decision. BE#12 was closed without merge.
-
-**Blockers:** none for the redesign. End-to-end handoff on production needs two real accounts (silo Q).
-
-**Next 3 actions:**
-1. Silo G: cut `release/redesign` from frontend `main`; start slice 1 (tokens, font, logo, icons, guard tools).
-2. Silo Q: end-to-end handoff on production (QR path and typed-code path); retest TC-013, TC-023, TC-024.
-3. Silo A after-release tasks: alert destination, expiry sweep schedule, regenerate stored QR images, point staging at `main`.
-
-**Waiting on the owner:**
-- Watch refused sign-ins (429) and account lockouts for 48 hours.
-- Sign-off for each redesign slice from its screenshots.
-
-**Rollback for Release 3:** unset the three flags. The code and the tables can stay.

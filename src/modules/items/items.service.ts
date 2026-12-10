@@ -704,31 +704,34 @@ export class ItemsService {
     const metadata = this.sanitizeMetadata(dto.metadata);
     const images = this.normalizeImagesForPersistence(dto.images);
 
-    const entity = this.items.create({
-      donor: user,
-      title: dto.title,
-      description: dto.description ?? null,
-      condition: dto.condition,
-      category: dto.category,
-      pickupOption: dto.pickupOption,
-      status,
-      dropoffLocationId: dto.dropoffLocationId ?? null,
-      deliveryPreferences: dto.deliveryPreferences ?? null,
-      addressLine: dto.addressLine,
-      postcode: dto.postcode,
-      images,
-      metadata,
-      location: { type: 'Point', coordinates: [location.longitude, location.latitude] },
-      latitude: location.latitude,
-      longitude: location.longitude,
-      sizeUnit: dto.sizeUnit ?? null,
-      sizeLength: dto.sizeLength ?? null,
-      sizeBreadth: dto.sizeBreadth ?? null,
-      sizeHeight: dto.sizeHeight ?? null,
-      weightKg: dto.weightKg ?? null,
-    });
+    const saved = await this.items.manager.transaction(async (manager) => {
+      const itemRepo = manager.getRepository(Item);
+      const entity = itemRepo.create({
+        donor: user,
+        title: dto.title,
+        description: dto.description ?? null,
+        condition: dto.condition,
+        category: dto.category,
+        pickupOption: dto.pickupOption,
+        status,
+        dropoffLocationId: dto.dropoffLocationId ?? null,
+        deliveryPreferences: dto.deliveryPreferences ?? null,
+        addressLine: dto.addressLine,
+        postcode: dto.postcode,
+        images,
+        metadata,
+        location: { type: 'Point', coordinates: [location.longitude, location.latitude] },
+        latitude: location.latitude,
+        longitude: location.longitude,
+        sizeUnit: dto.sizeUnit ?? null,
+        sizeLength: dto.sizeLength ?? null,
+        sizeBreadth: dto.sizeBreadth ?? null,
+        sizeHeight: dto.sizeHeight ?? null,
+        weightKg: dto.weightKg ?? null,
+      });
 
-    const saved = await this.items.save(entity);
+      return itemRepo.save(entity);
+    });
 
     // Attempt to generate and upload a QR PNG to Cloudinary.
     // If it fails, fall back to a computed URL based on ITEM_QR_BASE_URL.
@@ -1200,18 +1203,27 @@ export class ItemsService {
       throw new BadRequestException('Item id is required');
     }
 
-    const item = await this.items.findOne({ where: { id }, relations: { donor: true } });
-    if (!item) {
-      throw new NotFoundException('Item not found');
-    }
-    if (!item.donor || item.donor.id !== userId) {
-      throw new ForbiddenException('You do not have permission to modify this item');
-    }
-    if (!DELETABLE_ITEM_STATUSES.includes(item.status)) {
-      throw new BadRequestException('Item can no longer be deleted safely');
-    }
+    await this.items.manager.transaction(async (manager) => {
+      const itemRepo = manager.getRepository(Item);
+      const item = await itemRepo
+        .createQueryBuilder('item')
+        // Lock only the base table to avoid Postgres outer-join FOR UPDATE error
+        .setLock('pessimistic_write', undefined, ['item'])
+        .leftJoinAndSelect('item.donor', 'donor')
+        .where('item.id = :id', { id })
+        .getOne();
+      if (!item) {
+        throw new NotFoundException('Item not found');
+      }
+      if (!item.donor || item.donor.id !== userId) {
+        throw new ForbiddenException('You do not have permission to modify this item');
+      }
+      if (!DELETABLE_ITEM_STATUSES.includes(item.status)) {
+        throw new BadRequestException('Item can no longer be deleted safely');
+      }
 
-    await this.items.remove(item);
+      await itemRepo.remove(item);
+    });
   }
 
   async searchPublicListings(dto: SearchItemsDto, currentUserId?: string) {
