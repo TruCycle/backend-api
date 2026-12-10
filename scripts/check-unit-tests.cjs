@@ -52,6 +52,8 @@ const reviewedTests = [
   'src/modules/items/items-donor-privacy.spec.ts',
   'src/modules/items/items-collector-name-privacy.spec.ts',
   'src/modules/items/items-release2.spec.ts',
+  'src/modules/items/items-transactional-writes.spec.ts',
+  'src/modules/claims/claims-approve-transaction.spec.ts',
   'src/modules/claims/claims-completion.spec.ts',
   'src/modules/items/dto/search-items.dto.spec.ts',
   'src/modules/notifications/nearby-item-privacy.spec.ts',

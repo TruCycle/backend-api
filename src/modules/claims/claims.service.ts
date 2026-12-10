@@ -168,37 +168,75 @@ export class ClaimsService {
       throw new BadRequestException('Claim id is required');
     }
 
-    const claim = await this.claims.findOne({ where: { id }, relations: { item: { donor: true }, collector: true } });
-    if (!claim) {
-      throw new NotFoundException('Claim not found');
-    }
-    if (claim.status !== ClaimStatus.PENDING_APPROVAL) {
-      throw new ConflictException('Only pending claims can be approved');
-    }
-    // Only the item donor or an admin can approve
-    const donorId = claim.item?.donor?.id;
-    if (!isAdmin && (!donorId || donorId !== approverId)) {
-      throw new ForbiddenException('Only the donor or an admin may approve this claim');
-    }
-    // Ensure item is active when approving the first claim
-    if (claim.item && !CLAIMABLE_STATUSES.includes(claim.item.status)) {
-      throw new ConflictException('Item is not active for approval');
-    }
+    const { saved, collectorId, itemId, itemTitle } = await this.claims.manager.transaction(async (manager) => {
+      const claimRepo = manager.getRepository(Claim);
+      const itemRepo = manager.getRepository(Item);
 
-    claim.status = ClaimStatus.APPROVED;
-    claim.approvedAt = new Date();
+      const claim = await claimRepo
+        .createQueryBuilder('claim')
+        // Lock only the base table to avoid Postgres outer-join FOR UPDATE error
+        .setLock('pessimistic_write', undefined, ['claim'])
+        .leftJoinAndSelect('claim.item', 'item')
+        .leftJoinAndSelect('item.donor', 'donor')
+        .leftJoinAndSelect('claim.collector', 'collector')
+        .where('claim.id = :id', { id })
+        .getOne();
+      if (!claim) {
+        throw new NotFoundException('Claim not found');
+      }
+      if (claim.status !== ClaimStatus.PENDING_APPROVAL) {
+        throw new ConflictException('Only pending claims can be approved');
+      }
+      // Only the item donor or an admin can approve
+      const donorId = claim.item?.donor?.id;
+      if (!isAdmin && (!donorId || donorId !== approverId)) {
+        throw new ForbiddenException('Only the donor or an admin may approve this claim');
+      }
+      // Ensure item is active when approving the first claim
+      if (claim.item && !CLAIMABLE_STATUSES.includes(claim.item.status)) {
+        throw new ConflictException('Item is not active for approval');
+      }
 
-    // Lock the item for this collector
-    if (claim.item) {
-      await this.items.update(claim.item.id, { approvedCollectorId: claim.collector.id });
-    }
+      // Lock the item row for the transaction and prevent concurrent double approvals
+      if (claim.item) {
+        const lockedItem = await itemRepo
+          .createQueryBuilder('item')
+          .setLock('pessimistic_write')
+          .where('item.id = :itemId', { itemId: claim.item.id })
+          .getOne();
+        if (!lockedItem) {
+          throw new NotFoundException('Item not found');
+        }
+        if (!CLAIMABLE_STATUSES.includes(lockedItem.status)) {
+          throw new ConflictException('Item is not active for approval');
+        }
+        if (lockedItem.approvedCollectorId) {
+          throw new ConflictException('This item already has an active claim');
+        }
+        const existingApproved = await claimRepo.findOne({
+          where: { item: { id: lockedItem.id }, status: ClaimStatus.APPROVED },
+        });
+        if (existingApproved) {
+          throw new ConflictException('This item already has an active claim');
+        }
+        await itemRepo.update(lockedItem.id, { approvedCollectorId: claim.collector.id });
+      }
 
-    const saved = await this.claims.save(claim);
+      claim.status = ClaimStatus.APPROVED;
+      claim.approvedAt = new Date();
+      const updated = await claimRepo.save(claim);
+      return {
+        saved: updated,
+        collectorId: claim.collector?.id ?? null,
+        itemId: claim.item?.id ?? null,
+        itemTitle: claim.item?.title ?? undefined,
+      };
+    });
 
-    // Notify collector of approval
+    // Notify collector of approval only after the transaction commits
     try {
-      if (claim.collector?.id) {
-        await this.notifications.notifyItemClaimApproved(claim.collector.id, claim.item.id, claim.item.title ?? undefined);
+      if (collectorId && itemId) {
+        await this.notifications.notifyItemClaimApproved(collectorId, itemId, itemTitle);
       }
     } catch {
       // Approval remains successful if the optional notification fails.
