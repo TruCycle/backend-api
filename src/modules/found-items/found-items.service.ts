@@ -22,6 +22,7 @@ import {
   resolveReportingCategory,
   resolveReportingMaterial,
 } from '../reporting/reporting-outbox';
+import { resolveReportingZone } from '../reporting/zone-lookup';
 import { User, UserStatus } from '../users/user.entity';
 
 import { CreateFoundItemClaimDto } from './dto/create-found-item-claim.dto';
@@ -285,11 +286,12 @@ export class FoundItemsService {
 
       const created = await foundItemRepo.save(item);
       if (created.isFlyTipped === true) {
+        const zone = resolveReportingZone(created.latitude, created.longitude);
         await recordReportingEvent(manager, {
           type: 'flytipping.reported',
           occurredAt: created.postedAt ?? new Date(),
-          councilId: null,
-          zoneCode: null,
+          councilId: zone.councilId,
+          zoneCode: zone.zoneCode,
           itemId: null,
           actorClass: resolveActorClass(poster),
           partnerOrgId: null,
