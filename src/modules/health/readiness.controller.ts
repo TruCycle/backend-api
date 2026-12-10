@@ -16,7 +16,7 @@ export class ReadinessController {
   @Get('ready')
   @ApiOperation({ summary: 'Readiness: database reachable and all required migrations applied' })
   async ready() {
-    // 037 is required only while HANDOFF_V2_ENABLED is on; 038 only while REQUEST_RATE_LIMITS is set.
+    // 037 requires HANDOFF_V2_ENABLED; 038 requires REQUEST_RATE_LIMITS; 040 requires COUNCIL_REPORTING_OUTBOX_ENABLED.
     const ready = await checkReadiness(
       (sql) => this.database.query(sql),
       withoutDisabledRequestRateMigration(requiredMigrations(registeredMigrationNames)),

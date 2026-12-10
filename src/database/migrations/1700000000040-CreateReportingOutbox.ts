@@ -62,10 +62,11 @@ export class CreateReportingOutbox1700000000040 implements MigrationInterface {
         'mixed',
         'other'
       )),
-      category text NULL CHECK (category IS NULL OR char_length(category) <= 80),
+      category text NULL CHECK (category IS NULL OR char_length(category) BETWEEN 1 AND 80),
       created_at timestamptz NOT NULL DEFAULT now(),
       exported_at timestamptz NULL,
       CHECK (event_type <> 'flytipping.reported' OR item_id IS NULL),
+      CHECK (event_type IN ('flytipping.reported', 'recycling_point.used') OR item_id IS NOT NULL),
       CHECK (event_type NOT IN ('handover.recorded', 'recycling_point.used') OR channel IS NOT NULL)
     )`);
 

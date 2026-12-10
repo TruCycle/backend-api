@@ -29,6 +29,7 @@ import {
   isPartnerRouteItem,
   recordReportingEvent,
   resolveActorClass,
+  resolveActorClassInTransaction,
   resolveHandoverChannel,
   resolveReportingCategory,
   resolveReportingMaterial,
@@ -110,8 +111,12 @@ describe('reporting-config and Contract v1 pure helpers', () => {
     expect(resolveActorClass(makePartnerUser(DONOR_UUID))).toBe('partner');
     expect(resolveReportingCategory('  Oak   Dining Chair  ')).toBe('Oak Dining Chair');
     expect(resolveReportingMaterial('Dining chair')).toBe('furniture');
+    expect(resolveReportingMaterial('chairs')).toBe('furniture');
     expect(resolveReportingMaterial('Toaster / kettle')).toBe('electricals');
+    expect(resolveReportingMaterial('appliances')).toBe('electricals');
     expect(resolveReportingMaterial('Cotton coat')).toBe('textiles');
+    expect(resolveReportingMaterial('textiles')).toBe('textiles');
+    expect(resolveReportingMaterial('bikes')).toBe('metal');
     expect(resolveReportingMaterial('Miscellaneous item')).toBe('other');
     expect(resolveReportingMaterial('   ')).toBeNull();
 
@@ -134,6 +139,24 @@ describe('reporting-config and Contract v1 pure helpers', () => {
       partnerRoute: false,
       partnerOrgId: null,
     });
+  });
+
+  it('resolveActorClassInTransaction skips DB lookup when flag is off or roles are already loaded, and queries roles when absent', async () => {
+    const query = jest.fn(async () => [{ code: RoleCode.PARTNER }]);
+    const runner = { query: query as unknown as EntityManager['query'] };
+
+    await expect(resolveActorClassInTransaction(runner, { id: DONOR_UUID } as User, {})).resolves.toBe('resident');
+    expect(query).not.toHaveBeenCalled();
+
+    await expect(
+      resolveActorClassInTransaction(runner, makeResidentUser(DONOR_UUID), { COUNCIL_REPORTING_OUTBOX_ENABLED: 'true' }),
+    ).resolves.toBe('resident');
+    expect(query).not.toHaveBeenCalled();
+
+    await expect(
+      resolveActorClassInTransaction(runner, { id: DONOR_UUID } as User, { COUNCIL_REPORTING_OUTBOX_ENABLED: 'true' }),
+    ).resolves.toBe('partner');
+    expect(query).toHaveBeenCalledTimes(1);
   });
 
   it('recordReportingEvent is a no-op when flag is off and enforces invariants when on', async () => {
@@ -178,6 +201,21 @@ describe('reporting-config and Contract v1 pure helpers', () => {
       recordReportingEvent(
         runner,
         {
+          type: 'item.listed',
+          occurredAt: new Date('2026-12-10T10:00:00Z'),
+          councilId: null,
+          zoneCode: null,
+          itemId: null,
+          actorClass: 'resident',
+        },
+        { COUNCIL_REPORTING_OUTBOX_ENABLED: 'true' },
+      ),
+    ).rejects.toThrow('requires a valid item_id');
+
+    await expect(
+      recordReportingEvent(
+        runner,
+        {
           type: 'flytipping.reported',
           occurredAt: new Date('2026-12-10T10:00:00Z'),
           councilId: 'lambeth',
@@ -210,11 +248,12 @@ describe('Council reporting outbox transactional integration (offline mocks)', (
     }
   });
 
-  function makeItemsHarness(options: { failOutboxInsert?: boolean } = {}) {
+  function makeItemsHarness(options: { failOutboxInsert?: boolean; omitQueryBuilderRoles?: boolean } = {}) {
     const donor = makePartnerUser(DONOR_UUID);
+    const qbDonor = options.omitQueryBuilderRoles ? (Object.assign(new User(), donor, { userRoles: undefined }) as User) : donor;
     const savedItem = Object.assign(new Item(), {
       id: ITEM_UUID,
-      donor,
+      donor: qbDonor,
       title: 'Wooden chair',
       category: 'furniture',
       condition: ItemCondition.GOOD,
@@ -228,6 +267,7 @@ describe('Council reporting outbox transactional integration (offline mocks)', (
       createdAt: new Date('2026-12-10T10:00:00Z'),
     });
     const outboxInserts: unknown[][] = [];
+    const roleQueries: unknown[][] = [];
     const committed = { value: false };
     const rolledBack = { value: false };
 
@@ -246,6 +286,10 @@ describe('Council reporting outbox transactional integration (offline mocks)', (
     const manager = {
       getRepository: jest.fn(() => txItemRepo),
       query: jest.fn(async (sql: string, params: unknown[]) => {
+        if (sql.includes('FROM public.user_role')) {
+          roleQueries.push(params);
+          return [{ code: RoleCode.PARTNER }];
+        }
         if (sql.includes('INSERT INTO reporting_in.council_event_outbox')) {
           if (options.failOutboxInsert) {
             throw new Error('Synthetic outbox insert failure');
@@ -294,11 +338,16 @@ describe('Council reporting outbox transactional integration (offline mocks)', (
       { notifyDropIn: jest.fn(), notifyNearbyItem: jest.fn() } as unknown as NotificationsService,
     );
 
-    return { service, outboxInserts, committed, rolledBack };
+    return { service, outboxInserts, roleQueries, committed, rolledBack };
   }
 
-  function makeClaimsHarness(options: { failOutboxInsert?: boolean; initialStatus?: ClaimStatus } = {}) {
-    const donor = makeResidentUser(DONOR_UUID);
+  function makeClaimsHarness(
+    options: { failOutboxInsert?: boolean; initialStatus?: ClaimStatus; partnerDonorWithoutEagerRoles?: boolean } = {},
+  ) {
+    const baseDonor = options.partnerDonorWithoutEagerRoles ? makePartnerUser(DONOR_UUID) : makeResidentUser(DONOR_UUID);
+    const donor = options.partnerDonorWithoutEagerRoles
+      ? (Object.assign(new User(), baseDonor, { userRoles: undefined }) as User)
+      : baseDonor;
     const collector = makeResidentUser(COLLECTOR_UUID);
     const item = Object.assign(new Item(), {
       id: ITEM_UUID,
@@ -318,6 +367,7 @@ describe('Council reporting outbox transactional integration (offline mocks)', (
       completedAt: options.initialStatus === ClaimStatus.COMPLETE ? new Date('2026-12-10T09:00:00Z') : null,
     });
     const outboxInserts: unknown[][] = [];
+    const roleQueries: unknown[][] = [];
     const committed = { value: false };
     const rolledBack = { value: false };
 
@@ -348,6 +398,10 @@ describe('Council reporting outbox transactional integration (offline mocks)', (
     const manager = {
       getRepository: jest.fn((entity: typeof Claim | typeof Item) => (entity === Claim ? txClaimRepo : txItemRepo)),
       query: jest.fn(async (sql: string, params: unknown[]) => {
+        if (sql.includes('FROM public.user_role')) {
+          roleQueries.push(params);
+          return options.partnerDonorWithoutEagerRoles ? [{ code: RoleCode.PARTNER }] : [];
+        }
         if (sql.startsWith('INSERT INTO item_scan_event')) return [];
         if (sql.startsWith('SELECT scan_type, shop_id, scanned_at FROM item_scan_event')) {
           return [{ scan_type: ScanType.CLAIM_OUT, shop_id: null, scanned_at: new Date('2026-12-10T10:00:00Z') }];
@@ -392,7 +446,7 @@ describe('Council reporting outbox transactional integration (offline mocks)', (
       { recordExchangeCompleted: jest.fn() } as unknown as GamificationService,
     );
 
-    return { service, donor, collector, outboxInserts, committed, rolledBack };
+    return { service, donor, collector, outboxInserts, roleQueries, committed, rolledBack };
   }
 
   function makeFoundItemsHarness(options: { failOutboxInsert?: boolean } = {}) {
@@ -559,6 +613,28 @@ describe('Council reporting outbox transactional integration (offline mocks)', (
     ).rejects.toThrow('Synthetic outbox insert failure');
     expect(failing.rolledBack.value).toBe(true);
     expect(failing.committed.value).toBe(false);
+  });
+
+  it('preserves partner actor_class across deleteItem, approveClaim, and completion when QueryBuilder omits eager roles, and ignores unbound shop_id on exchanges', async () => {
+    process.env.COUNCIL_REPORTING_OUTBOX_ENABLED = 'true';
+
+    const items = makeItemsHarness({ omitQueryBuilderRoles: true });
+    await items.service.deleteItem(DONOR_UUID, ITEM_UUID);
+    expect(items.roleQueries).toEqual([[DONOR_UUID]]);
+    expect(items.outboxInserts[0][1]).toBe('item.withdrawn');
+    expect(items.outboxInserts[0][6]).toBe('partner');
+
+    const claims = makeClaimsHarness({ partnerDonorWithoutEagerRoles: true });
+    await claims.service.approveClaim({ sub: DONOR_UUID, roles: [] }, CLAIM_UUID);
+    await claims.service.completeClaimOutManual({ sub: COLLECTOR_UUID, roles: [] }, ITEM_UUID, SHOP_UUID);
+    expect(claims.roleQueries).toEqual([[DONOR_UUID], [DONOR_UUID]]);
+    expect(claims.outboxInserts[0][1]).toBe('item.matched');
+    expect(claims.outboxInserts[0][6]).toBe('partner');
+    expect(claims.outboxInserts[1][1]).toBe('handover.recorded');
+    expect(claims.outboxInserts[1][6]).toBe('partner');
+    expect(claims.outboxInserts[1][7]).toBeNull();
+    expect(claims.outboxInserts[1][8]).toBe('p2p');
+    expect(claims.outboxInserts[1][9]).toBe(false);
   });
 
   it('writes flytipping.reported with item_id=null only when isFlyTipped is true, and rolls back on failure', async () => {

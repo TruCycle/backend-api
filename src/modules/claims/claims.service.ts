@@ -16,7 +16,7 @@ import { ItemScanEventResponse, ScanType, fetchScanEvents, recordScanEvent } fro
 import {
   isPartnerRouteItem,
   recordReportingEvent,
-  resolveActorClass,
+  resolveActorClassInTransaction,
   resolveHandoverChannel,
   resolveReportingCategory,
   resolveReportingMaterial,
@@ -241,7 +241,7 @@ export class ClaimsService {
           councilId: null,
           zoneCode: null,
           itemId: claim.item.id,
-          actorClass: resolveActorClass(claim.item.donor),
+          actorClass: await resolveActorClassInTransaction(manager, claim.item.donor),
           partnerOrgId,
           partnerRoute,
           material: resolveReportingMaterial(claim.item.category),
@@ -533,8 +533,8 @@ export class ClaimsService {
     await claimRepo.save(claim);
     await itemRepo.update(claim.item.id, { status: ItemStatus.COMPLETE });
     await recordScanEvent(manager, claim.item.id, ScanType.CLAIM_OUT, scanShopId, completionDate);
-    const handoverActorClass = resolveActorClass(claim.item?.donor);
-    const handoverRoute = resolveHandoverChannel(claim.item, handoverActorClass, scanShopId);
+    const handoverActorClass = await resolveActorClassInTransaction(manager, claim.item?.donor);
+    const handoverRoute = resolveHandoverChannel(claim.item, handoverActorClass);
     await recordReportingEvent(manager, {
       type: 'handover.recorded',
       occurredAt: completionDate,

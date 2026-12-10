@@ -15,6 +15,7 @@ import {
   isPartnerRouteItem,
   recordReportingEvent,
   resolveActorClass,
+  resolveActorClassInTransaction,
   resolveReportingCategory,
   resolveReportingMaterial,
 } from '../reporting/reporting-outbox';
@@ -1245,7 +1246,7 @@ export class ItemsService {
 
       const itemId = item.id;
       const { partnerRoute, partnerOrgId } = isPartnerRouteItem(item);
-      const actorClass = resolveActorClass(item.donor);
+      const actorClass = await resolveActorClassInTransaction(manager, item.donor);
       const material = resolveReportingMaterial(item.category);
       const category = resolveReportingCategory(item.category);
 

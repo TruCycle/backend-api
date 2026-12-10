@@ -310,7 +310,9 @@ describe('Council reporting outbox schema boundary (source only)', () => {
     expect(source).toContain('REVOKE ALL ON SCHEMA reporting_in FROM PUBLIC');
     expect(source).toContain('CREATE TABLE reporting_in.council_event_outbox');
     expect(source).toContain("CHECK (event_type <> 'flytipping.reported' OR item_id IS NULL)");
+    expect(source).toContain("CHECK (event_type IN ('flytipping.reported', 'recycling_point.used') OR item_id IS NOT NULL)");
     expect(source).toContain("CHECK (event_type NOT IN ('handover.recorded', 'recycling_point.used') OR channel IS NOT NULL)");
+    expect(source).toContain('char_length(category) BETWEEN 1 AND 80');
     expect(source).toContain('ALTER TABLE reporting_in.council_event_outbox ENABLE ROW LEVEL SECURITY');
     expect(source).toContain('REVOKE ALL ON TABLE reporting_in.council_event_outbox FROM PUBLIC');
     for (const role of ['anon', 'authenticated', 'service_role']) {

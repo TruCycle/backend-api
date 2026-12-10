@@ -43,6 +43,7 @@ export type ReportingMaterial = (typeof REPORTING_MATERIALS)[number];
 const SAFE_REPORTING_CODE_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CHANNELS_REQUIRING_EXCHANGE: readonly ReportingEventType[] = ['handover.recorded', 'recycling_point.used'];
+const OPTIONAL_ITEM_EVENT_TYPES: readonly ReportingEventType[] = ['flytipping.reported', 'recycling_point.used'];
 
 export interface ReportingOutboxEventInput {
   type: ReportingEventType;
@@ -85,6 +86,33 @@ export function resolveActorClass(user?: Pick<User, 'userRoles'> | null): Report
   return 'resident';
 }
 
+/**
+ * TypeORM `createQueryBuilder` skips eager relations (`User.userRoles`), so
+ * transaction callers that load an owner/donor via QueryBuilder resolve roles
+ * here while the reporting flag is on; flag-off stays a zero-query no-op.
+ */
+export async function resolveActorClassInTransaction(
+  manager: Pick<EntityManager, 'query'>,
+  user?: Pick<User, 'id' | 'userRoles'> | null,
+  environment: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<ReportingActorClass> {
+  if (!isCouncilReportingOutboxEnabled(environment) || Array.isArray(user?.userRoles)) {
+    return resolveActorClass(user);
+  }
+  const userId = sanitizeReportingUuid(user?.id);
+  if (!userId) return 'resident';
+  const rows: Array<{ code?: string }> = await manager.query(
+    'SELECT r.code FROM public.user_role ur INNER JOIN public.role r ON r.id = ur.role_id WHERE ur.user_id = $1',
+    [userId],
+  );
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (row?.code === RoleCode.PARTNER || row?.code === RoleCode.FACILITY) {
+      return 'partner';
+    }
+  }
+  return 'resident';
+}
+
 export function resolveReportingCategory(rawCategory?: string | null): string | null {
   if (typeof rawCategory !== 'string') return null;
   const collapsed = rawCategory.trim().replace(/\s+/g, ' ');
@@ -94,25 +122,29 @@ export function resolveReportingCategory(rawCategory?: string | null): string | 
 export function resolveReportingMaterial(rawCategory?: string | null): ReportingMaterial | null {
   const normalized = resolveReportingCategory(rawCategory)?.toLowerCase();
   if (!normalized) return null;
-  if (/\b(sofa|chair|table|desk|bed|wardrobe|cabinet|shelf|furniture)\b/.test(normalized)) {
+  if (/\b(sofas?|chairs?|tables?|desks?|beds?|wardrobes?|cabinets?|shel(?:f|ves)|furniture)\b/.test(normalized)) {
     return 'furniture';
   }
-  if (/\b(electronics?|electricals?|laptop|phone|tv|monitor|appliance|microwave|kettle|toaster|fridge)\b/.test(normalized)) {
+  if (
+    /\b(electronics?|electricals?|laptops?|phones?|tvs?|monitors?|appliances?|microwaves?|kettles?|toasters?|fridges?)\b/.test(
+      normalized,
+    )
+  ) {
     return 'electricals';
   }
-  if (/\b(cloth(?:ing|es)?|textile|fabric|shoe|shoes|coat|jacket|curtain|bedding)\b/.test(normalized)) {
+  if (/\b(cloth(?:ing|es)?|textiles?|fabrics?|shoes?|coats?|jackets?|curtains?|bedding)\b/.test(normalized)) {
     return 'textiles';
   }
-  if (/\b(wood|timber|pallet)\b/.test(normalized)) {
+  if (/\b(wood|timber|pallets?)\b/.test(normalized)) {
     return 'wood';
   }
-  if (/\b(metal|steel|aluminium|iron|bike|bicycle)\b/.test(normalized)) {
+  if (/\b(metal|steel|aluminium|iron|bikes?|bicycles?)\b/.test(normalized)) {
     return 'metal';
   }
-  if (/\b(plastic|plastics|toy|toys)\b/.test(normalized)) {
+  if (/\b(plastics?|toys?)\b/.test(normalized)) {
     return 'plastics';
   }
-  if (/\b(mixed|bundle)\b/.test(normalized)) {
+  if (/\b(mixed|bundles?)\b/.test(normalized)) {
     return 'mixed';
   }
   return 'other';
@@ -120,9 +152,8 @@ export function resolveReportingMaterial(rawCategory?: string | null): Reporting
 
 export function isPartnerRouteItem(
   item: { pickupOption?: ItemPickupOption | null; dropoffLocationId?: string | null },
-  scanShopId?: string | null,
 ): { partnerRoute: boolean; partnerOrgId: string | null } {
-  const partnerOrgId = sanitizeReportingUuid(item.dropoffLocationId) ?? sanitizeReportingUuid(scanShopId);
+  const partnerOrgId = sanitizeReportingUuid(item.dropoffLocationId);
   const partnerRoute =
     item.pickupOption === ItemPickupOption.DONATE ||
     item.pickupOption === ItemPickupOption.RECYCLE ||
@@ -133,9 +164,8 @@ export function isPartnerRouteItem(
 export function resolveHandoverChannel(
   item: { pickupOption?: ItemPickupOption | null; dropoffLocationId?: string | null },
   actorClass: ReportingActorClass,
-  scanShopId?: string | null,
 ): { channel: ReportingChannel; partnerRoute: boolean; partnerOrgId: string | null } {
-  const { partnerRoute, partnerOrgId } = isPartnerRouteItem(item, scanShopId);
+  const { partnerRoute, partnerOrgId } = isPartnerRouteItem(item);
   if (item.pickupOption === ItemPickupOption.RECYCLE) {
     return { channel: 'recycling_point', partnerRoute, partnerOrgId };
   }
@@ -160,7 +190,10 @@ export async function recordReportingEvent(
   }
 
   const itemId = input.type === 'flytipping.reported' ? null : sanitizeReportingUuid(input.itemId);
-  if (input.type !== 'flytipping.reported' && input.itemId !== null && itemId === null) {
+  if (!OPTIONAL_ITEM_EVENT_TYPES.includes(input.type) && itemId === null) {
+    throw new RangeError(`Reporting event ${input.type} requires a valid item_id`);
+  }
+  if (input.type === 'recycling_point.used' && input.itemId !== null && itemId === null) {
     throw new RangeError(`Invalid reporting item_id for ${input.type}`);
   }
 
