@@ -13,6 +13,14 @@ import { isHandoffV2Enabled } from '../handoff/handoff-config';
 import { Item, ItemStatus } from '../items/item.entity';
 import { sanitizeShopId } from '../qr/qr.utils';
 import { ItemScanEventResponse, ScanType, fetchScanEvents, recordScanEvent } from '../qr/scan-events.util';
+import {
+  isPartnerRouteItem,
+  recordReportingEvent,
+  resolveActorClassInTransaction,
+  resolveHandoverChannel,
+  resolveReportingCategory,
+  resolveReportingMaterial,
+} from '../reporting/reporting-outbox';
 import { RoleCode } from '../users/role.entity';
 import { userHasRole } from '../users/role.utils';
 import { User, UserStatus } from '../users/user.entity';
@@ -225,6 +233,21 @@ export class ClaimsService {
       claim.status = ClaimStatus.APPROVED;
       claim.approvedAt = new Date();
       const updated = await claimRepo.save(claim);
+      if (claim.item) {
+        const { partnerRoute, partnerOrgId } = isPartnerRouteItem(claim.item);
+        await recordReportingEvent(manager, {
+          type: 'item.matched',
+          occurredAt: updated.approvedAt ?? new Date(),
+          councilId: null,
+          zoneCode: null,
+          itemId: claim.item.id,
+          actorClass: await resolveActorClassInTransaction(manager, claim.item.donor),
+          partnerOrgId,
+          partnerRoute,
+          material: resolveReportingMaterial(claim.item.category),
+          category: resolveReportingCategory(claim.item.category),
+        });
+      }
       return {
         saved: updated,
         collectorId: claim.collector?.id ?? null,
@@ -510,6 +533,21 @@ export class ClaimsService {
     await claimRepo.save(claim);
     await itemRepo.update(claim.item.id, { status: ItemStatus.COMPLETE });
     await recordScanEvent(manager, claim.item.id, ScanType.CLAIM_OUT, scanShopId, completionDate);
+    const handoverActorClass = await resolveActorClassInTransaction(manager, claim.item?.donor);
+    const handoverRoute = resolveHandoverChannel(claim.item, handoverActorClass);
+    await recordReportingEvent(manager, {
+      type: 'handover.recorded',
+      occurredAt: completionDate,
+      councilId: null,
+      zoneCode: null,
+      itemId: claim.item.id,
+      actorClass: handoverActorClass,
+      partnerOrgId: handoverRoute.partnerOrgId,
+      channel: handoverRoute.channel,
+      partnerRoute: handoverRoute.partnerRoute,
+      material: resolveReportingMaterial(claim.item.category),
+      category: resolveReportingCategory(claim.item.category),
+    });
 
     // Rewards: idempotent award for claim completion
     try {

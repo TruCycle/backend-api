@@ -16,6 +16,12 @@ import { GamificationService } from '../gamification/gamification.service';
 import { ItemGeocodingService } from '../items/item-geocoding.service';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
 import { NotificationsService } from '../notifications/notifications.service';
+import {
+  recordReportingEvent,
+  resolveActorClass,
+  resolveReportingCategory,
+  resolveReportingMaterial,
+} from '../reporting/reporting-outbox';
 import { User, UserStatus } from '../users/user.entity';
 
 import { CreateFoundItemClaimDto } from './dto/create-found-item-claim.dto';
@@ -253,29 +259,46 @@ export class FoundItemsService {
     const poster = await this.ensureActiveUser(userId);
     const location = await this.resolveLocation(dto, poster);
     const impact = this.resolveImpact(dto.category, dto.title, dto.weightKg, dto.carbonCatalogSelection);
-    const item = this.foundItems.create({
-      posterId: poster.id,
-      poster,
-      title: dto.title.trim(),
-      description: dto.description.trim(),
-      category: dto.category,
-      condition: dto.condition?.trim() || null,
-      weightKg: impact.weightKg,
-      estimatedCo2eKg: impact.estimatedCo2eKg,
-      impactPoints: impact.impactPoints,
-      isFlyTipped: dto.isFlyTipped === true,
-      status: FoundItemStatus.AVAILABLE,
-      address: location.address,
-      neighborhood: location.neighborhood,
-      postcode: location.postcode,
-      latitude: location.latitude,
-      longitude: location.longitude,
-      images: this.normalizeImages(dto.images),
-      lastSeenAt: new Date(),
-      expiresAt: new Date(Date.now() + this.lifecyclePolicy.expiryHours * 3600000),
-    });
+    const saved = await this.foundItems.manager.transaction(async (manager) => {
+      const foundItemRepo = manager.getRepository(FoundItem);
+      const item = foundItemRepo.create({
+        posterId: poster.id,
+        poster,
+        title: dto.title.trim(),
+        description: dto.description.trim(),
+        category: dto.category,
+        condition: dto.condition?.trim() || null,
+        weightKg: impact.weightKg,
+        estimatedCo2eKg: impact.estimatedCo2eKg,
+        impactPoints: impact.impactPoints,
+        isFlyTipped: dto.isFlyTipped === true,
+        status: FoundItemStatus.AVAILABLE,
+        address: location.address,
+        neighborhood: location.neighborhood,
+        postcode: location.postcode,
+        latitude: location.latitude,
+        longitude: location.longitude,
+        images: this.normalizeImages(dto.images),
+        lastSeenAt: new Date(),
+        expiresAt: new Date(Date.now() + this.lifecyclePolicy.expiryHours * 3600000),
+      });
 
-    const saved = await this.foundItems.save(item);
+      const created = await foundItemRepo.save(item);
+      if (created.isFlyTipped === true) {
+        await recordReportingEvent(manager, {
+          type: 'flytipping.reported',
+          occurredAt: created.postedAt ?? new Date(),
+          councilId: null,
+          zoneCode: null,
+          itemId: null,
+          actorClass: resolveActorClass(poster),
+          partnerOrgId: null,
+          material: resolveReportingMaterial(created.category),
+          category: resolveReportingCategory(created.category),
+        });
+      }
+      return created;
+    });
     try {
       await this.gamification.recordFoundItemPosted(poster.id, saved.id, saved.postedAt);
     } catch (error) {

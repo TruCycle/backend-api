@@ -218,3 +218,30 @@ While the flag is off, nothing is written, because 037 may not be applied yet.
 The value is `qr`, `code`, `manual`, `scan` or null. It is null for a claim that is not complete, for a completion made while the flag was off, and always while the flag is off.
 
 **Stored QR images:** `src/scripts/regenerate-item-qr-images.ts` is optional. It is not part of the deploy and must only be run after F3 is live, with `--frontend-live`. Keep the rollback CSV it writes. To roll an item back, regenerate it with the flag off, or call `generateAndUploadItemQrPng(itemId)` without an item scope, then restore `qr_code_url` to the CSV's `old_url`.
+
+---
+
+## Council Later L1: reporting outbox (BE#47, migration 040)
+
+`BE#47` (`DEP-340` PR 2) adds migration `CreateReportingOutbox1700000000040`, which creates a new private schema `reporting_in` and table `reporting_in.council_event_outbox` behind the default-off flag `COUNCIL_REPORTING_OUTBOX_ENABLED`. `/health/ready` skips `040` while the flag is off and returns `503` if the flag is enabled before `040` is applied.
+
+Before applying `040` or enabling `COUNCIL_REPORTING_OUTBOX_ENABLED=true`:
+
+1. Take a fresh `pg_dump` (§2).
+2. Apply migration `040` with an explicit expectation list:
+   ```bash
+   PGOPTIONS='-c lock_timeout=5s' npm run migration:run -- --apply --expect CreateReportingOutbox1700000000040
+   ```
+3. Verify table ownership or `BYPASSRLS` before enabling the flag:
+   ```sql
+   SELECT tablename, tableowner FROM pg_tables
+    WHERE schemaname = 'reporting_in' AND tablename = 'council_event_outbox';
+   SELECT rolname, rolbypassrls FROM pg_roles WHERE rolname = '<runtime role>';
+   ```
+4. **Non-owner runtime role gate (staging `trucycle_runtime`, and production after `D9`):** Migration `040` intentionally omits `GRANT` and `CREATE POLICY` so RLS stays closed by default. Before setting `COUNCIL_REPORTING_OUTBOX_ENABLED=true` against a non-owner role such as `trucycle_runtime`, grant minimal privileges for that role:
+   - `GRANT USAGE ON SCHEMA reporting_in TO trucycle_runtime;`
+   - `GRANT INSERT ON TABLE reporting_in.council_event_outbox TO trucycle_runtime;`
+   - Either `ALTER ROLE trucycle_runtime BYPASSRLS` or an `INSERT`-only RLS policy scoped to `trucycle_runtime`.
+5. Keep `COUNCIL_REPORTING_OUTBOX_ENABLED` unset/false while `040` is pending or until L2 (`DEP-341`) is ready to consume events.
+
+**Rollback:** Unset `COUNCIL_REPORTING_OUTBOX_ENABLED` (or set it to `false`) and leave `reporting_in.council_event_outbox` in place. Migration `040`'s `down()` fails closed on purpose to avoid destroying unexported telemetry.

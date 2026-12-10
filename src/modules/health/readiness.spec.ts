@@ -44,3 +44,37 @@ describe('Readiness while handoff v2 migration 037 may be pending', () => {
     await expect(checkReadiness(ledger(...registered), requiredMigrations(registered, on))).resolves.toBe(true);
   });
 });
+
+describe('Readiness while reporting outbox migration 040 may be pending', () => {
+  const OUTBOX = 'CreateReportingOutbox1700000000040';
+  const registered = ['A1700000000001', 'B1700000000002', OUTBOX];
+  const on = { COUNCIL_REPORTING_OUTBOX_ENABLED: 'true' };
+  const ledger = (...names: string[]) => async () => names.map((name) => ({ name }));
+
+  it('does not require 040 while the flag is off', async () => {
+    expect(requiredMigrations(registered, {})).toEqual(['A1700000000001', 'B1700000000002']);
+    await expect(checkReadiness(ledger('A1700000000001', 'B1700000000002'), requiredMigrations(registered, {}))).resolves.toBe(true);
+  });
+
+  it('counts non-"true" flag values as off', () => {
+    expect(requiredMigrations(registered, { COUNCIL_REPORTING_OUTBOX_ENABLED: '1' })).not.toContain(OUTBOX);
+    expect(requiredMigrations(registered, { COUNCIL_REPORTING_OUTBOX_ENABLED: 'false' })).not.toContain(OUTBOX);
+  });
+
+  it('is not ready with the flag on and 040 pending', async () => {
+    expect(requiredMigrations(registered, on)).toEqual(registered);
+    await expect(checkReadiness(ledger('A1700000000001', 'B1700000000002'), requiredMigrations(registered, on))).resolves.toBe(false);
+  });
+
+  it('is ready with the flag on once 040 is applied', async () => {
+    await expect(checkReadiness(ledger(...registered), requiredMigrations(registered, on))).resolves.toBe(true);
+  });
+
+  it('gates 040 independently from HANDOFF_V2_ENABLED', () => {
+    const both = [...registered, 'CreateHandoffTokensAndCustodyEvents1700000000037'];
+    const handoffOnly = { HANDOFF_V2_ENABLED: 'true', HANDOFF_TOKEN_SECRET: 'k'.repeat(48) };
+    expect(requiredMigrations(both, handoffOnly)).not.toContain(OUTBOX);
+    expect(requiredMigrations(both, on)).toContain(OUTBOX);
+    expect(requiredMigrations(both, on)).not.toContain('CreateHandoffTokensAndCustodyEvents1700000000037');
+  });
+});

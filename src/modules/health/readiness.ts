@@ -1,4 +1,5 @@
 import { isHandoffV2Enabled } from '../handoff/handoff-config';
+import { isCouncilReportingOutboxEnabled } from '../reporting/reporting-config';
 
 // Ready only when the database answers and every registered migration is in the ledger.
 // Deploying code before its migrations would otherwise pass /auth/health while login fails.
@@ -14,15 +15,24 @@ export async function checkReadiness(
   }
 }
 
-// Handoff v2 tables are untouched while HANDOFF_V2_ENABLED is off (routes 404,
-// custody writes gated), so a deploy that precedes migration 037 stays ready
-// until the flag is turned on. Every other migration is always required.
-const FLAG_GATED_MIGRATIONS = ['CreateHandoffTokensAndCustodyEvents1700000000037'];
+// Optional feature tables stay untouched while their flag is off, so a deploy
+// that precedes their migration stays ready until the flag is turned on. Once
+// enabled, readiness fails closed if the migration has not been applied yet.
+const FLAG_GATED_MIGRATIONS: ReadonlyArray<{
+  name: string;
+  requiredWhen: (environment: Readonly<Record<string, string | undefined>>) => boolean;
+}> = [
+  { name: 'CreateHandoffTokensAndCustodyEvents1700000000037', requiredWhen: isHandoffV2Enabled },
+  { name: 'CreateReportingOutbox1700000000040', requiredWhen: isCouncilReportingOutboxEnabled },
+];
 
 export function requiredMigrations(
   registered: readonly string[],
   environment: Readonly<Record<string, string | undefined>> = process.env,
 ): string[] {
-  if (isHandoffV2Enabled(environment)) return [...registered];
-  return registered.filter((name) => !FLAG_GATED_MIGRATIONS.includes(name));
+  const skipped = new Set(
+    FLAG_GATED_MIGRATIONS.filter((entry) => !entry.requiredWhen(environment)).map((entry) => entry.name),
+  );
+  if (skipped.size === 0) return [...registered];
+  return registered.filter((name) => !skipped.has(name));
 }
