@@ -42,6 +42,7 @@ const reviewedTests = [
   'src/common/security/http-exposure.spec.ts',
   'src/modules/auth/activation-recovery.spec.ts',
   'src/modules/found-items/found-items-identity-privacy.spec.ts',
+  'src/modules/found-items/found-item-carbon-catalog.spec.ts',
   'src/modules/found-items/found-items-lifecycle.spec.ts',
   'src/modules/found-items/found-items-location-privacy.spec.ts',
   'src/modules/found-items/dto/report-found-item.dto.spec.ts',
