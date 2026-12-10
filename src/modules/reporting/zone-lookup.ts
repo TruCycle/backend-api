@@ -178,10 +178,12 @@ export function parseBoundaryGeoJson(raw: unknown): ParsedBoundaryIndex {
         : null;
     if (!props) continue;
 
+    const rawFeatureCouncil =
+      props.council_id !== undefined ? props.council_id : props.councilId !== undefined ? props.councilId : undefined;
     const councilId =
-      sanitizeReportingCode(typeof props.council_id === 'string' ? props.council_id : null) ??
-      sanitizeReportingCode(typeof props.councilId === 'string' ? props.councilId : null) ??
-      collectionCouncilId;
+      rawFeatureCouncil !== undefined
+        ? sanitizeReportingCode(typeof rawFeatureCouncil === 'string' ? rawFeatureCouncil : null)
+        : collectionCouncilId;
     const zoneCode =
       sanitizeReportingCode(typeof props.zone_code === 'string' ? props.zone_code : null) ??
       sanitizeReportingCode(typeof props.zoneCode === 'string' ? props.zoneCode : null);
