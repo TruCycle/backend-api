@@ -145,29 +145,3 @@ The shift log for this repo. Any agent (Claude, Codex, Cursor, Gemini or other) 
 **Waiting on the owner:**
 - Click Allow on Chrome remote debugging prompt so Chrome can create `"QA Handoff Test — do not claim"`.
 
----
-
-## 2026-12-09 11:45 (UK) — Antigravity — silo A, C, and Q
-
-**Linear:** DEP-298, DEP-301, DEP-304, DEP-297, DEP-299, DEP-302, DEP-305
-
-**Done:**
-- Enabled `FOUND_ITEM_LIFECYCLE_SWEEP_ENABLED=true`, `AUTH_RATE_LIMITS`, `AUTH_RESET_EMAIL_LIMITS`, and `AUTH_RESET_EMAIL_LIMIT_KEY` on production Railway `Backend API`.
-- Applied migration `039` (`AddResetOtpFailedAttempts1700000000039`) to staging Postgres and verified `trucycle_runtime` column access.
-- Confirmed `B3-1` QR regeneration dry-run is `0` items on production.
-- Opened pending-account recovery PR `silo-c/simplify-pending-recovery` (OTP reset and authoritative Google sign-in activate `PENDING` accounts).
-
-**State:** `main` at `d7036cd`. Production healthy with Release 3 flags plus expiry sweep and auth rate-limit budgets active.
-
-**Open PRs:** BE#19 (draft, QA fixture cleanup); new draft PRs for `silo-c/simplify-pending-recovery` and `silo-a/expose-retry-after-and-alerts-doc`.
-
-**Blockers:** Switching Railway `staging` `backend-api` tracked branch from `staging/release-3` to `main` requires dashboard UI click (`O-2`).
-
-**Next 3 actions:**
-1. Merge approved auth-simplicity and CORS PRs after CI and independent review pass.
-2. Switch Railway `staging` `backend-api` branch from `staging/release-3` to `main`.
-3. Complete live two-account handoff (`Chrome` + `Edge`) and `TC-014` two-account messaging for Silo Q.
-
-**Waiting on the owner:**
-- Named merge approval for the new draft PRs once CI and review are green.
-- Claim `"QA Handoff Test — do not claim"` in Edge (`ade.adedo@gmail.com`) and scan QR / enter 6-character code.
