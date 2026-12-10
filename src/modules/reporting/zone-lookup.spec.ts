@@ -510,6 +510,7 @@ describe('zone-lookup integration in backend write seams (offline mocks)', () =>
 
     await claimsService.approveClaim({ sub: DONOR_UUID, roles: [] }, CLAIM_UUID);
     await claimsService.completeClaimOutManual({ sub: COLLECTOR_UUID, roles: [] }, ITEM_UUID);
+    savedItem.status = ItemStatus.ACTIVE;
     await itemsService.deleteItem(DONOR_UUID, ITEM_UUID);
 
     expect(outboxInserts.map((row) => [row[1], row[3], row[4]])).toEqual([
