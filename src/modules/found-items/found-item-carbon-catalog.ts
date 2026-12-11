@@ -93,6 +93,41 @@ export function findFoundItemCarbonCatalogEntry(
   return bestScore >= 25 ? bestEntry : null;
 }
 
+/**
+ * Strict lookup for peer listings. Listing titles are free text, so fuzzy
+ * scoring gives false savings (for example "Fridge magnets" -> fridge freezer).
+ * A listing gets an entry only when its category is one the catalogue covers
+ * and its whole title names exactly one catalogue item.
+ */
+const listingCategoryCatalogMap: Record<string, readonly string[]> = {
+  furniture: ['furniture'],
+  electronics: ['weee'],
+  appliances: ['weee'],
+  outdoor: ['bulky', 'furniture'],
+};
+
+export function findListingCarbonCatalogEntry(
+  category: string,
+  title: string,
+): FoundItemCarbonCatalogEntry | null {
+  const sourceCategories = listingCategoryCatalogMap[normalizeSearchText(category)];
+  if (!sourceCategories) {
+    return null;
+  }
+
+  const normalizedTitle = normalizeSearchText(title);
+  if (normalizedTitle.length < 3) {
+    return null;
+  }
+
+  const allowed = new Set(sourceCategories.map((value) => normalizeSearchText(value)));
+  const matches = getFoundItemCarbonCatalog().filter(
+    (entry) => allowed.has(entry.normalizedCategory) && entry.normalizedItem === normalizedTitle,
+  );
+
+  return matches.length === 1 ? matches[0] : null;
+}
+
 export function findFoundItemCarbonCatalogEntryBySelection(
   selection: FoundItemCarbonCatalogSelection,
 ): FoundItemCarbonCatalogEntry | null {

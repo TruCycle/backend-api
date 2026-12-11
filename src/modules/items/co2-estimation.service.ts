@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
+
 import { safeFailure } from '../../common/utils/safe-log';
-import { findFoundItemCarbonCatalogEntry } from '../found-items/found-item-carbon-catalog';
+import { findListingCarbonCatalogEntry } from '../found-items/found-item-carbon-catalog';
 
 export interface Co2Input {
   weightKg?: number | null;
@@ -34,23 +35,25 @@ export class Co2EstimationService {
 
   /**
    * One method for listings and Spot: the reviewed TruCycle carbon catalogue
-   * (data/found-item-carbon-catalog.csv, see DEP-306). Only a catalogue match
-   * gives a figure; no match gives null. Climatiq is not called on this path.
+   * (data/found-item-carbon-catalog.csv, see DEP-306). Only a strict catalogue
+   * match (covered category, whole title names one item) gives a figure; no
+   * match gives null. Climatiq is not called on this path.
    */
   private estimateFromCatalog(input: Co2Input): number | null {
     const category = typeof input.category === 'string' ? input.category.trim() : '';
     const title = typeof input.title === 'string' ? input.title.trim() : '';
     if (!category || !title) return null;
     const weight = typeof input.weightKg === 'number' && Number.isFinite(input.weightKg) && input.weightKg > 0 ? input.weightKg : null;
-    const entry = findFoundItemCarbonCatalogEntry(category, title, weight);
+    const entry = findListingCarbonCatalogEntry(category, title);
     if (!entry || !Number.isFinite(entry.netCo2eSavedKg) || entry.netCo2eSavedKg < 0) return null;
-    const resolvedWeight = weight === null ? entry.typicalWeightKg : Math.round(weight * 10) / 10;
+    const resolvedWeight = Math.round((weight ?? entry.typicalWeightKg) * 10) / 10;
+    if (!(resolvedWeight > 0)) return null;
     const value = entry.typicalWeightKg > 0 ? (entry.netCo2eSavedKg / entry.typicalWeightKg) * resolvedWeight : entry.netCo2eSavedKg;
     return Number.isFinite(value) ? Math.max(0, Math.round(value)) : null;
   }
 
   async estimateSavedCo2Kg(input: Co2Input): Promise<number | null> {
-    if (process.env.LISTING_CO2_CATALOG_ENABLED === 'true') {
+    if (isListingCo2CatalogEnabled()) {
       try {
         return this.estimateFromCatalog(input);
       } catch (error) {
@@ -100,4 +103,23 @@ export class Co2EstimationService {
       return null;
     } finally { if (timer) clearTimeout(timer); }
   }
+}
+
+export function isListingCo2CatalogEnabled(): boolean {
+  return process.env.LISTING_CO2_CATALOG_ENABLED === 'true';
+}
+
+/** On the catalogue path a title or category change must re-estimate. */
+export function listingCo2CatalogRecalcNeeded(changes: { title?: unknown; category?: unknown }): boolean {
+  return isListingCo2CatalogEnabled() && (changes.title !== undefined || changes.category !== undefined);
+}
+
+/**
+ * The value to store after a re-estimate, or undefined to leave the stored value.
+ * On the catalogue path a null estimate clears an old figure, so an edited
+ * listing does not keep a saving it no longer supports.
+ */
+export function listingCo2ValueToStore(estimated: number | null): number | null | undefined {
+  if (typeof estimated === 'number') return estimated;
+  return isListingCo2CatalogEnabled() ? null : undefined;
 }
