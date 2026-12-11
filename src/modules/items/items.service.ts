@@ -796,6 +796,8 @@ export class ItemsService {
         sizeLength: saved.sizeLength ?? null,
         sizeBreadth: saved.sizeBreadth ?? null,
         sizeHeight: saved.sizeHeight ?? null,
+        category: saved.category ?? null,
+        title: saved.title ?? null,
       });
       if (typeof estimated === 'number') {
         saved.estimatedCo2SavedKg = estimated;
@@ -1096,6 +1098,9 @@ export class ItemsService {
     if (dto.title !== undefined) {
       item.title = dto.title;
     }
+    // The catalogue path matches on title and category, so a change to either must re-estimate.
+    const catalogCo2 = process.env.LISTING_CO2_CATALOG_ENABLED === 'true';
+    let recalcCo2ForCatalog = catalogCo2 && dto.title !== undefined;
     if (dto.description !== undefined) {
       item.description = dto.description ? dto.description : null;
     }
@@ -1104,6 +1109,7 @@ export class ItemsService {
     }
     if (dto.category !== undefined) {
       item.category = dto.category;
+      if (catalogCo2) recalcCo2ForCatalog = true;
     }
     if (dto.deliveryPreferences !== undefined) {
       item.deliveryPreferences = dto.deliveryPreferences ? dto.deliveryPreferences : null;
@@ -1115,7 +1121,7 @@ export class ItemsService {
     if (dto.metadata !== undefined) {
       item.metadata = this.sanitizeMetadata(dto.metadata);
     }
-    let recalcCo2 = false;
+    let recalcCo2 = recalcCo2ForCatalog;
     if (dto.sizeUnit !== undefined) {
       item.sizeUnit = dto.sizeUnit as SizeUnit;
       recalcCo2 = true;
@@ -1198,6 +1204,8 @@ export class ItemsService {
           sizeLength: saved.sizeLength ?? null,
           sizeBreadth: saved.sizeBreadth ?? null,
           sizeHeight: saved.sizeHeight ?? null,
+          category: saved.category ?? null,
+          title: saved.title ?? null,
         });
         if (typeof estimated === 'number') {
           saved.estimatedCo2SavedKg = estimated;
