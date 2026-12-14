@@ -25,7 +25,7 @@ import { Shop } from '../shops/shop.entity';
 import { KycProfile, KycStatus } from '../users/kyc-profile.entity';
 import { User, UserStatus } from '../users/user.entity';
 
-import { Co2EstimationService } from './co2-estimation.service';
+import { Co2EstimationService, listingCo2CatalogRecalcNeeded, listingCo2ValueToStore } from './co2-estimation.service';
 import { selectDonorViewClaims } from './donor-claim-selection';
 import { groupDonorItemClaims } from './donor-item-claims';
 import { CreateItemDto, CreateItemImageDto } from './dto/create-item.dto';
@@ -796,6 +796,8 @@ export class ItemsService {
         sizeLength: saved.sizeLength ?? null,
         sizeBreadth: saved.sizeBreadth ?? null,
         sizeHeight: saved.sizeHeight ?? null,
+        category: saved.category ?? null,
+        title: saved.title ?? null,
       });
       if (typeof estimated === 'number') {
         saved.estimatedCo2SavedKg = estimated;
@@ -1096,6 +1098,7 @@ export class ItemsService {
     if (dto.title !== undefined) {
       item.title = dto.title;
     }
+
     if (dto.description !== undefined) {
       item.description = dto.description ? dto.description : null;
     }
@@ -1115,7 +1118,8 @@ export class ItemsService {
     if (dto.metadata !== undefined) {
       item.metadata = this.sanitizeMetadata(dto.metadata);
     }
-    let recalcCo2 = false;
+    // The catalogue path matches on title and category, so a change to either must re-estimate.
+    let recalcCo2 = listingCo2CatalogRecalcNeeded({ title: dto.title, category: dto.category });
     if (dto.sizeUnit !== undefined) {
       item.sizeUnit = dto.sizeUnit as SizeUnit;
       recalcCo2 = true;
@@ -1198,10 +1202,13 @@ export class ItemsService {
           sizeLength: saved.sizeLength ?? null,
           sizeBreadth: saved.sizeBreadth ?? null,
           sizeHeight: saved.sizeHeight ?? null,
+          category: saved.category ?? null,
+          title: saved.title ?? null,
         });
-        if (typeof estimated === 'number') {
-          saved.estimatedCo2SavedKg = estimated;
-          await this.items.update(saved.id, { estimatedCo2SavedKg: estimated });
+        const toStore = listingCo2ValueToStore(estimated);
+        if (toStore !== undefined) {
+          saved.estimatedCo2SavedKg = toStore;
+          await this.items.update(saved.id, { estimatedCo2SavedKg: toStore });
         }
       } catch (err) {
         this.logger.debug(
