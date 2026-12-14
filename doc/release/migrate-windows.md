@@ -79,7 +79,7 @@ Use `DB_PASS`, **not** `DB_PASSWORD`. The password is passed as a separate field
 SELECT count(*) AS ledger_rows FROM public.migrations;
 SELECT name AS ledger_top FROM public.migrations ORDER BY "timestamp" DESC LIMIT 1;
 SELECT count(*) AS new_tables_already_present FROM pg_tables
- WHERE schemaname = 'public' AND tablename IN ('auth_session','auth_rate_counter','auth_reset_email_counter','message_read_receipt','message_attachment','auth_email_outbox','found_item_observation');
+ WHERE schemaname = 'public' AND tablename IN ('auth_session','auth_rate_counter','auth_reset_email_counter','message_read_receipt','message_attachment','auth_email_outbox','found_item_observation','handoff_token','item_custody_event');
 SELECT current_user;
 '@ | Set-Content -Encoding ascii preflight.sql
 psql -v ON_ERROR_STOP=1 -f preflight.sql
@@ -115,14 +115,20 @@ It must print `OK postgres`. If it prints `FAIL` with a certificate error, check
 ### 5c. Apply the migrations (the only write)
 
 ```powershell
-$expect = 'AddGoogleAuthToUser1700000000027,FoundItemLifecycle1700000000028,CreateAuthSessions1700000000029,CreateAuthRateCounters1700000000030,CreateAuthResetEmailCounters1700000000031,CreateMessageReadReceipts1700000000032,CreatePrivateMessageAttachments1700000000033,AllowRefreshRateCounter1700000000034,CreateAuthEmailOutbox1700000000035,BackfillMessageReadReceipts1700000000036'
+$expect = 'AddGoogleAuthToUser1700000000027,FoundItemLifecycle1700000000028,CreateAuthSessions1700000000029,CreateAuthRateCounters1700000000030,CreateAuthResetEmailCounters1700000000031,CreateMessageReadReceipts1700000000032,CreatePrivateMessageAttachments1700000000033,AllowRefreshRateCounter1700000000034,CreateAuthEmailOutbox1700000000035,BackfillMessageReadReceipts1700000000036,CreateHandoffTokensAndCustodyEvents1700000000037'
 npx ts-node -r tsconfig-paths/register ./src/scripts/run-migrations.ts --apply --expect $expect
 $LASTEXITCODE
 ```
 
 The CLI is called directly rather than through `npm run … -- …`, because PowerShell's npm shim can swallow `--`. Keep `$expect` in single quotes and pass it as a variable; unquoted commas would become a PowerShell array.
 
-**Expect:** `Applied migrations:` followed by the 10 names, then `$LASTEXITCODE` = `0`.
+**Release 2 must be applied first.** `--expect` fails closed: it must match the pending list exactly, or nothing runs. If release 2's migrations (027–036) are not yet applied, apply them first in their own window, using release 2's list without `CreateHandoffTokensAndCustodyEvents1700000000037`. Then apply release 3 with `--expect CreateHandoffTokensAndCustodyEvents1700000000037` alone. Applying the full 027–037 list in one run is only for a ledger at 026 that is taking both releases together.
+
+Release 3 alone, with the ledger at 036: `$expect = 'CreateHandoffTokensAndCustodyEvents1700000000037'`.
+
+**Expect:** `Applied migrations:` followed by the 11 names (or the 1 name for release 3 alone), then `$LASTEXITCODE` = `0`.
+
+**Apply 037 before deploying backend#18 (recommended).** While `HANDOFF_V2_ENABLED` is off, `/health/ready` does not require 037, so missing it does not fail readiness. With the flag on and 037 pending, readiness returns 503.
 
 - `Pending migrations differ…`, `Another migration release owns the lock…` or any other message means **nothing ran**. Stop and report it.
 - `Migration release failed; inspect restricted operational logs before retrying.` means **do not retry blind**. Run §6 to see what was applied, and report it.
@@ -134,7 +140,7 @@ The CLI is called directly rather than through `npm run … -- …`, because Pow
 SELECT count(*) AS ledger_rows FROM public.migrations;
 SELECT name AS ledger_top FROM public.migrations ORDER BY "timestamp" DESC LIMIT 1;
 SELECT tablename, tableowner, rowsecurity FROM pg_tables
- WHERE schemaname = 'public' AND tablename IN ('auth_session','auth_rate_counter','auth_reset_email_counter','message_read_receipt','message_attachment','auth_email_outbox','found_item_observation')
+ WHERE schemaname = 'public' AND tablename IN ('auth_session','auth_rate_counter','auth_reset_email_counter','message_read_receipt','message_attachment','auth_email_outbox','found_item_observation','handoff_token','item_custody_event')
  ORDER BY tablename;
 SELECT rolname, rolbypassrls FROM pg_roles WHERE rolname = 'postgres';
 SELECT count(*) AS backfilled_read_receipts FROM public.message_read_receipt;
@@ -143,9 +149,9 @@ psql -v ON_ERROR_STOP=1 -f verify.sql
 ```
 
 **Expect:**
-- `ledger_rows` = **36**
-- `ledger_top` = **BackfillMessageReadReceipts1700000000036**
-- **7 rows**, each with `tableowner = postgres` and `rowsecurity = t`
+- `ledger_rows` = **37**
+- `ledger_top` = **CreateHandoffTokensAndCustodyEvents1700000000037**
+- **9 rows**, each with `tableowner = postgres` and `rowsecurity = t`
 - `postgres | t` for `rolbypassrls`
 - `backfilled_read_receipts` ≥ 0, roughly the number of existing direct messages
 

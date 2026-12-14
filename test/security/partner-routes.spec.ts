@@ -4,6 +4,7 @@ import request from 'supertest';
 
 import { JwtAuthGuard } from '../../src/common/guards/jwt-auth.guard';
 import { AuthResetEmailLimiter } from '../../src/modules/auth/auth-rate-limit.guard';
+import { LoginFailureBudget } from '../../src/modules/auth/login-failure-budget';
 import { AuthController } from '../../src/modules/auth/auth.controller';
 import { AuthService } from '../../src/modules/auth/auth.service';
 
@@ -18,7 +19,7 @@ describe('Partner self-upgrade for an ordinary signed-in user', () => {
     delete process.env.PARTNER_SELF_SIGNUP_ENABLED;
     const module = await Test.createTestingModule({
       controllers: [AuthController],
-      providers: [{ provide: AuthService, useValue: auth }, { provide: AuthResetEmailLimiter, useValue: {} }],
+      providers: [{ provide: AuthService, useValue: auth }, { provide: AuthResetEmailLimiter, useValue: {} }, { provide: LoginFailureBudget, useValue: {} }],
     })
       .overrideGuard(JwtAuthGuard)
       .useValue({ canActivate: (ctx: any) => { ctx.switchToHttp().getRequest().user = NORMAL_USER; return true; } })

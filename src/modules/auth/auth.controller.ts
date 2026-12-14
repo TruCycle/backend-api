@@ -6,6 +6,7 @@ import { AuthUser } from '../../common/decorators/auth-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 
 import { AuthResetEmailLimiter, LimitAuthOperation } from './auth-rate-limit.guard';
+import { LoginFailureBudget } from './login-failure-budget';
 import { AuthService } from './auth.service';
 import { ForgetPasswordDto } from './dto/forget-password.dto';
 import { GoogleLoginDto } from './dto/google-login.dto';
@@ -23,7 +24,11 @@ import { PARTNER_BY_APPROVAL_MESSAGE, partnerSelfSignupEnabled } from './partner
 @ApiTags('auth')
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly auth: AuthService, private readonly resetEmailLimiter: AuthResetEmailLimiter) {}
+  constructor(
+    private readonly auth: AuthService,
+    private readonly resetEmailLimiter: AuthResetEmailLimiter,
+    private readonly loginBudget: LoginFailureBudget = new LoginFailureBudget(),
+  ) {}
 
   @Get('health')
   @ApiOperation({ summary: 'Auth service health check' })
@@ -128,8 +133,12 @@ export class AuthController {
     },
   })
   @LimitAuthOperation('login')
-  async login(@Body() dto: LoginDto) {
+  async login(@Body() dto: LoginDto, @Res({ passthrough: true }) response: Response) {
+    // Failed sign-ins per account (R3A-01): a slot is spent before the password
+    // is checked and handed back only when the sign-in succeeds.
+    const slot = await this.loginBudget.reserve(dto.email, response);
     const { user, tokens } = await this.auth.login(dto.email, dto.password);
+    await this.loginBudget.refund(slot);
     return {
       status: 'success',
       message: 'Login successful.',
@@ -287,6 +296,9 @@ export class AuthController {
   async resetPassword(@Body() dto: ResetPasswordDto, @Res({ passthrough: true }) response: Response) {
     await this.resetEmailLimiter.consume('reset_attempt', dto.email, response);
     await this.auth.resetPassword(dto.email, dto.otp, dto.new_password);
+    // Only reached when the reset succeeded: the owner's failed sign-ins
+    // (R3A-01) no longer lock the new password out.
+    await this.loginBudget.clear(dto.email);
     return { status: 'success', message: 'Password changed successfully.', data: null };
   }
 

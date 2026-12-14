@@ -9,19 +9,47 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, Repository } from 'typeorm';
 
+import { isHandoffV2Enabled } from '../handoff/handoff-config';
 import { Item, ItemStatus } from '../items/item.entity';
 import { sanitizeShopId } from '../qr/qr.utils';
-import { ScanType, fetchScanEvents, recordScanEvent } from '../qr/scan-events.util';
+import { ItemScanEventResponse, ScanType, fetchScanEvents, recordScanEvent } from '../qr/scan-events.util';
+import {
+  isPartnerRouteItem,
+  recordReportingEvent,
+  resolveActorClassInTransaction,
+  resolveHandoverChannel,
+  resolveReportingCategory,
+  resolveReportingMaterial,
+} from '../reporting/reporting-outbox';
+import { resolveReportingZone } from '../reporting/zone-lookup';
 import { RoleCode } from '../users/role.entity';
 import { userHasRole } from '../users/role.utils';
 import { User, UserStatus } from '../users/user.entity';
 
 import { Claim, ClaimStatus } from './claim.entity';
+import { recordCustodyEvent, resolveCustodyShopId } from './custody-events.util';
 import { NotificationsService } from '../notifications/notifications.service';
 import { Shop } from '../shops/shop.entity';
 import { RewardsService } from '../rewards/rewards.service';
 import { GamificationService } from '../gamification/gamification.service';
 import { CreateClaimDto } from './dto/create-claim.dto';
+
+interface CompletionResponse {
+  id: string;
+  status: ClaimStatus;
+  scan_type: ScanType;
+  scan_result: 'completed' | 'already_completed';
+  completed_at: string;
+  scan_events: ItemScanEventResponse[];
+}
+
+export interface HandoffClaimBinding {
+  claimId: string;
+  itemId: string;
+  collectorId: string;
+  shopId: string | null;
+}
+
 const CLAIMABLE_STATUSES: readonly ItemStatus[] = [ItemStatus.ACTIVE, ItemStatus.AWAITING_COLLECTION];
 // Allow multiple pending requests: only an already-approved claim should block
 const ACTIVE_CLAIM_STATUSES: readonly ClaimStatus[] = [ClaimStatus.APPROVED];
@@ -149,37 +177,91 @@ export class ClaimsService {
       throw new BadRequestException('Claim id is required');
     }
 
-    const claim = await this.claims.findOne({ where: { id }, relations: { item: { donor: true }, collector: true } });
-    if (!claim) {
-      throw new NotFoundException('Claim not found');
-    }
-    if (claim.status !== ClaimStatus.PENDING_APPROVAL) {
-      throw new ConflictException('Only pending claims can be approved');
-    }
-    // Only the item donor or an admin can approve
-    const donorId = claim.item?.donor?.id;
-    if (!isAdmin && (!donorId || donorId !== approverId)) {
-      throw new ForbiddenException('Only the donor or an admin may approve this claim');
-    }
-    // Ensure item is active when approving the first claim
-    if (claim.item && !CLAIMABLE_STATUSES.includes(claim.item.status)) {
-      throw new ConflictException('Item is not active for approval');
-    }
+    const { saved, collectorId, itemId, itemTitle } = await this.claims.manager.transaction(async (manager) => {
+      const claimRepo = manager.getRepository(Claim);
+      const itemRepo = manager.getRepository(Item);
 
-    claim.status = ClaimStatus.APPROVED;
-    claim.approvedAt = new Date();
+      const claim = await claimRepo
+        .createQueryBuilder('claim')
+        // Lock only the base table to avoid Postgres outer-join FOR UPDATE error
+        .setLock('pessimistic_write', undefined, ['claim'])
+        .leftJoinAndSelect('claim.item', 'item')
+        .leftJoinAndSelect('item.donor', 'donor')
+        .leftJoinAndSelect('claim.collector', 'collector')
+        .where('claim.id = :id', { id })
+        .getOne();
+      if (!claim) {
+        throw new NotFoundException('Claim not found');
+      }
+      if (claim.status !== ClaimStatus.PENDING_APPROVAL) {
+        throw new ConflictException('Only pending claims can be approved');
+      }
+      // Only the item donor or an admin can approve
+      const donorId = claim.item?.donor?.id;
+      if (!isAdmin && (!donorId || donorId !== approverId)) {
+        throw new ForbiddenException('Only the donor or an admin may approve this claim');
+      }
+      // Ensure item is active when approving the first claim
+      if (claim.item && !CLAIMABLE_STATUSES.includes(claim.item.status)) {
+        throw new ConflictException('Item is not active for approval');
+      }
 
-    // Lock the item for this collector
-    if (claim.item) {
-      await this.items.update(claim.item.id, { approvedCollectorId: claim.collector.id });
-    }
+      // Lock the item row for the transaction and prevent concurrent double approvals
+      if (claim.item) {
+        const lockedItem = await itemRepo
+          .createQueryBuilder('item')
+          .setLock('pessimistic_write')
+          .where('item.id = :itemId', { itemId: claim.item.id })
+          .getOne();
+        if (!lockedItem) {
+          throw new NotFoundException('Item not found');
+        }
+        if (!CLAIMABLE_STATUSES.includes(lockedItem.status)) {
+          throw new ConflictException('Item is not active for approval');
+        }
+        if (lockedItem.approvedCollectorId) {
+          throw new ConflictException('This item already has an active claim');
+        }
+        const existingApproved = await claimRepo.findOne({
+          where: { item: { id: lockedItem.id }, status: ClaimStatus.APPROVED },
+        });
+        if (existingApproved) {
+          throw new ConflictException('This item already has an active claim');
+        }
+        await itemRepo.update(lockedItem.id, { approvedCollectorId: claim.collector.id });
+      }
 
-    const saved = await this.claims.save(claim);
+      claim.status = ClaimStatus.APPROVED;
+      claim.approvedAt = new Date();
+      const updated = await claimRepo.save(claim);
+      if (claim.item) {
+        const { partnerRoute, partnerOrgId } = isPartnerRouteItem(claim.item);
+        const zone = resolveReportingZone(claim.item.latitude, claim.item.longitude);
+        await recordReportingEvent(manager, {
+          type: 'item.matched',
+          occurredAt: updated.approvedAt ?? new Date(),
+          councilId: zone.councilId,
+          zoneCode: zone.zoneCode,
+          itemId: claim.item.id,
+          actorClass: await resolveActorClassInTransaction(manager, claim.item.donor),
+          partnerOrgId,
+          partnerRoute,
+          material: resolveReportingMaterial(claim.item.category),
+          category: resolveReportingCategory(claim.item.category),
+        });
+      }
+      return {
+        saved: updated,
+        collectorId: claim.collector?.id ?? null,
+        itemId: claim.item?.id ?? null,
+        itemTitle: claim.item?.title ?? undefined,
+      };
+    });
 
-    // Notify collector of approval
+    // Notify collector of approval only after the transaction commits
     try {
-      if (claim.collector?.id) {
-        await this.notifications.notifyItemClaimApproved(claim.collector.id, claim.item.id, claim.item.title ?? undefined);
+      if (collectorId && itemId) {
+        await this.notifications.notifyItemClaimApproved(collectorId, itemId, itemTitle);
       }
     } catch {
       // Approval remains successful if the optional notification fails.
@@ -226,7 +308,6 @@ export class ClaimsService {
 
     const { completedClaim, ...result } = await this.claims.manager.transaction(async (manager) => {
       const claimRepo = manager.getRepository(Claim);
-      const itemRepo = manager.getRepository(Item);
 
       const qb = claimRepo
         .createQueryBuilder('claim')
@@ -274,72 +355,20 @@ export class ClaimsService {
         }
       }
 
-      if (claim.status === ClaimStatus.REJECTED || claim.status === ClaimStatus.CANCELLED) {
-        throw new ConflictException('This claim can no longer be completed');
+      const { response, completedClaim: completed } = await this.applyCompletion(manager, claim, shopId);
+      if (completed && isHandoffV2Enabled()) {
+        // Custody record for the partner scan path; shop recorded only when it is the
+        // bound drop-off shop and an existing shop row (shop_id is a foreign key).
+        await recordCustodyEvent(manager, {
+          itemId: claim.item.id,
+          donorId: claim.item?.donor?.id ?? null,
+          collectorId: claim.collector?.id ?? null,
+          confirmedBy: actor.id,
+          method: 'scan',
+          shopId: expectedShopId ? await resolveCustodyShopId(manager, claim.item.dropoffLocationId) : null,
+        });
       }
-      if (claim.status === ClaimStatus.PENDING_APPROVAL) {
-        throw new ConflictException('Claim must be approved before completion');
-      }
-
-      if (claim.status === ClaimStatus.COMPLETE) {
-        const completedAt =
-          claim.completedAt instanceof Date && !Number.isNaN(claim.completedAt.getTime())
-            ? claim.completedAt
-            : new Date();
-        if (completedAt !== claim.completedAt) {
-          claim.completedAt = completedAt;
-          await claimRepo.save(claim);
-        }
-        const events = await fetchScanEvents(manager, claim.item.id);
-        return {
-          id: claim.id,
-          status: claim.status,
-          scan_type: ScanType.CLAIM_OUT,
-          scan_result: 'already_completed',
-          ...completionItemMetrics(claim.item),
-          completed_at: completedAt.toISOString(),
-          scan_events: events,
-          completedClaim: null,
-        };
-      }
-
-      if (claim.status !== ClaimStatus.APPROVED) {
-        throw new ConflictException('Claim is not eligible for completion');
-      }
-
-      const completionDate = new Date();
-      claim.status = ClaimStatus.COMPLETE;
-      claim.completedAt = completionDate;
-
-      await claimRepo.save(claim);
-      await itemRepo.update(claim.item.id, { status: ItemStatus.COMPLETE });
-      await recordScanEvent(manager, claim.item.id, ScanType.CLAIM_OUT, shopId, completionDate);
-
-      // Rewards: idempotent award for claim completion (QR flow)
-      try {
-        await this.rewards.awardOnClaimComplete(manager, claim);
-      } catch {
-        // Preserve the existing completion flow if reward allocation fails.
-      }
-
-      try {
-        await this.recordExchangeProgress(manager, claim, claim.item?.donor?.id, completionDate);
-      } catch {
-        // Progress-update failures are tolerated by the existing completion flow.
-      }
-
-      const events = await fetchScanEvents(manager, claim.item.id);
-
-      return {
-        id: claim.id,
-        status: claim.status,
-        scan_type: ScanType.CLAIM_OUT,
-        scan_result: 'completed',
-        ...completionItemMetrics(claim.item),
-        completed_at: completionDate.toISOString(),
-        scan_events: events,
-        completedClaim: claim,
-      };
+      return response;
     });
 
     if (completedClaim) await this.notifyClaimCollection(completedClaim, shopId);
@@ -373,7 +402,6 @@ export class ClaimsService {
 
     const { completedClaim, ...result } = await this.claims.manager.transaction(async (manager) => {
       const claimRepo = manager.getRepository(Claim);
-      const itemRepo = manager.getRepository(Item);
 
       const qb = claimRepo
         .createQueryBuilder('claim')
@@ -430,22 +458,58 @@ export class ClaimsService {
         }
       }
 
-      if (claim.status === ClaimStatus.REJECTED || claim.status === ClaimStatus.CANCELLED) {
-        throw new ConflictException('This claim can no longer be completed');
+      const scanShopId = providedShopId || null;
+      const { response, completedClaim: completed } = await this.applyCompletion(manager, claim, scanShopId);
+      if (completed && isHandoffV2Enabled()) {
+        // Custody record for the manual path (no QR, no typed code). Only the bound
+        // drop-off shop is recorded, and only when it is an existing shop row: an
+        // unbound shop_id is free text and is not a shop reference.
+        await recordCustodyEvent(manager, {
+          itemId: claim.item.id,
+          donorId: donorId ?? null,
+          collectorId: claim.collector?.id ?? null,
+          confirmedBy: actor.id,
+          method: 'manual',
+          shopId: expectedShopId ? await resolveCustodyShopId(manager, claim.item.dropoffLocationId) : null,
+        });
       }
-      if (claim.status === ClaimStatus.PENDING_APPROVAL) {
-        throw new ConflictException('Claim must be approved before completion');
-      }
+      return response;
+    });
 
-      if (claim.status === ClaimStatus.COMPLETE) {
-        const completedAt =
-          claim.completedAt instanceof Date && !Number.isNaN(claim.completedAt.getTime()) ? claim.completedAt : new Date();
-        if (completedAt !== claim.completedAt) {
-          claim.completedAt = completedAt;
-          await claimRepo.save(claim);
-        }
-        const events = await fetchScanEvents(manager, claim.item.id);
-        return {
+    if (completedClaim) await this.notifyClaimCollection(completedClaim, providedShopId);
+    return result;
+  }
+
+  /**
+   * Shared completion tail for a claim row already locked by the caller's
+   * transaction: state checks, claim/item update, scan event, rewards and
+   * progress. Notifications stay with the caller, after commit.
+   */
+  private async applyCompletion(
+    manager: EntityManager,
+    claim: Claim,
+    scanShopId: string | null,
+  ): Promise<{ response: CompletionResponse & { completedClaim: Claim | null }; completedClaim: Claim | null; completedAt: Date }> {
+    const claimRepo = manager.getRepository(Claim);
+    const itemRepo = manager.getRepository(Item);
+
+    if (claim.status === ClaimStatus.REJECTED || claim.status === ClaimStatus.CANCELLED) {
+      throw new ConflictException('This claim can no longer be completed');
+    }
+    if (claim.status === ClaimStatus.PENDING_APPROVAL) {
+      throw new ConflictException('Claim must be approved before completion');
+    }
+
+    if (claim.status === ClaimStatus.COMPLETE) {
+      const completedAt =
+        claim.completedAt instanceof Date && !Number.isNaN(claim.completedAt.getTime()) ? claim.completedAt : new Date();
+      if (completedAt !== claim.completedAt) {
+        claim.completedAt = completedAt;
+        await claimRepo.save(claim);
+      }
+      const events = await fetchScanEvents(manager, claim.item.id);
+      return {
+        response: {
           id: claim.id,
           status: claim.status,
           scan_type: ScanType.CLAIM_OUT,
@@ -454,36 +518,56 @@ export class ClaimsService {
           completed_at: completedAt.toISOString(),
           scan_events: events,
           completedClaim: null,
-        };
-      }
+        },
+        completedClaim: null,
+        completedAt,
+      };
+    }
 
-      if (claim.status !== ClaimStatus.APPROVED) {
-        throw new ConflictException('Claim is not eligible for completion');
-      }
+    if (claim.status !== ClaimStatus.APPROVED) {
+      throw new ConflictException('Claim is not eligible for completion');
+    }
 
-      const completionDate = new Date();
-      claim.status = ClaimStatus.COMPLETE;
-      claim.completedAt = completionDate;
+    const completionDate = new Date();
+    claim.status = ClaimStatus.COMPLETE;
+    claim.completedAt = completionDate;
 
-      await claimRepo.save(claim);
-      await itemRepo.update(claim.item.id, { status: ItemStatus.COMPLETE });
-      await recordScanEvent(manager, claim.item.id, ScanType.CLAIM_OUT, providedShopId || null, completionDate);
+    await claimRepo.save(claim);
+    await itemRepo.update(claim.item.id, { status: ItemStatus.COMPLETE });
+    await recordScanEvent(manager, claim.item.id, ScanType.CLAIM_OUT, scanShopId, completionDate);
+    const handoverActorClass = await resolveActorClassInTransaction(manager, claim.item?.donor);
+    const handoverRoute = resolveHandoverChannel(claim.item, handoverActorClass);
+    const handoverZone = resolveReportingZone(claim.item?.latitude, claim.item?.longitude);
+    await recordReportingEvent(manager, {
+      type: 'handover.recorded',
+      occurredAt: completionDate,
+      councilId: handoverZone.councilId,
+      zoneCode: handoverZone.zoneCode,
+      itemId: claim.item.id,
+      actorClass: handoverActorClass,
+      partnerOrgId: handoverRoute.partnerOrgId,
+      channel: handoverRoute.channel,
+      partnerRoute: handoverRoute.partnerRoute,
+      material: resolveReportingMaterial(claim.item.category),
+      category: resolveReportingCategory(claim.item.category),
+    });
 
-      // Rewards: idempotent award for claim completion (manual flow)
-      try {
-        await this.rewards.awardOnClaimComplete(manager, claim);
-      } catch {
-        // Preserve the existing completion flow if reward allocation fails.
-      }
+    // Rewards: idempotent award for claim completion
+    try {
+      await this.rewards.awardOnClaimComplete(manager, claim);
+    } catch {
+      // Preserve the existing completion flow if reward allocation fails.
+    }
 
-      try {
-        await this.recordExchangeProgress(manager, claim, donorId, completionDate);
-      } catch {
-        // Progress-update failures are tolerated by the existing completion flow.
-      }
+    try {
+      await this.recordExchangeProgress(manager, claim, claim.item?.donor?.id, completionDate);
+    } catch {
+      // Progress-update failures are tolerated by the existing completion flow.
+    }
 
-      const events = await fetchScanEvents(manager, claim.item.id);
-      return {
+    const events = await fetchScanEvents(manager, claim.item.id);
+    return {
+      response: {
         id: claim.id,
         status: claim.status,
         scan_type: ScanType.CLAIM_OUT,
@@ -492,11 +576,79 @@ export class ClaimsService {
         completed_at: completionDate.toISOString(),
         scan_events: events,
         completedClaim: claim,
-      };
-    });
+      },
+      completedClaim: claim,
+      completedAt: completionDate,
+    };
+  }
 
-    if (completedClaim) await this.notifyClaimCollection(completedClaim, providedShopId);
-    return result;
+  // ---- Handoff v2 (HANDOFF_V2_ENABLED). Called by HandoffService inside its transaction.
+  // Lock order everywhere: claim row, then handoff_token row, then item row.
+
+  /** Locks the approved claim of the collector the item is reserved for. */
+  async lockApprovedClaimForItem(manager: EntityManager, itemId: string): Promise<Claim | null> {
+    return manager
+      .getRepository(Claim)
+      .createQueryBuilder('claim')
+      .setLock('pessimistic_write', undefined, ['claim'])
+      .leftJoinAndSelect('claim.item', 'item')
+      .leftJoinAndSelect('item.donor', 'donor')
+      .leftJoinAndSelect('claim.collector', 'collector')
+      .where('item.id = :itemId', { itemId })
+      .andWhere('claim.status = :approved', { approved: ClaimStatus.APPROVED })
+      .andWhere('collector.id = item.approvedCollectorId')
+      .orderBy('claim.created_at', 'DESC')
+      .getOne();
+  }
+
+  /** Locks the claim a handoff token is bound to. */
+  async lockClaimForHandoff(manager: EntityManager, claimId: string): Promise<Claim | null> {
+    return manager
+      .getRepository(Claim)
+      .createQueryBuilder('claim')
+      .setLock('pessimistic_write', undefined, ['claim'])
+      .leftJoinAndSelect('claim.item', 'item')
+      .leftJoinAndSelect('item.donor', 'donor')
+      .leftJoinAndSelect('claim.collector', 'collector')
+      .where('claim.id = :claimId', { claimId })
+      .getOne();
+  }
+
+  /**
+   * Completes exactly the bound claim through the existing completion tail.
+   * Unlike the scan/manual paths an already-complete claim is a 409, not an
+   * idempotent success: the token must not be consumed for a no-op.
+   */
+  async completeLockedHandoffClaim(
+    manager: EntityManager,
+    claim: Claim,
+    binding: HandoffClaimBinding,
+  ): Promise<{ claim: Claim; completedAt: Date }> {
+    const item = claim.item;
+    const expectedShopId = typeof item?.dropoffLocationId === 'string' ? sanitizeShopId(item.dropoffLocationId) : '';
+    const boundShopId = binding.shopId ? sanitizeShopId(binding.shopId) : '';
+    if (
+      claim.id !== binding.claimId ||
+      item?.id !== binding.itemId ||
+      claim.collector?.id !== binding.collectorId ||
+      item?.approvedCollectorId !== binding.collectorId ||
+      expectedShopId.toLowerCase() !== boundShopId.toLowerCase()
+    ) {
+      throw new ConflictException('The claim for this handoff has changed');
+    }
+    if (claim.status !== ClaimStatus.APPROVED) {
+      throw new ConflictException(
+        claim.status === ClaimStatus.COMPLETE ? 'This claim is already complete' : 'Claim is not eligible for completion',
+      );
+    }
+    const { completedClaim, completedAt } = await this.applyCompletion(manager, claim, boundShopId || null);
+    if (!completedClaim) throw new ConflictException('Claim is not eligible for completion');
+    return { claim: completedClaim, completedAt };
+  }
+
+  /** Post-commit notifications, identical to the scan and manual paths. */
+  async notifyHandoffCompletion(claim: Claim, shopId: string | null): Promise<void> {
+    await this.notifyClaimCollection(claim, shopId ?? '');
   }
 
   private async recordExchangeProgress(

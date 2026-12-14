@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/comm
 import { ApiBearerAuth, ApiBody, ApiForbiddenResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { LimitRequests } from '../../common/security/request-rate-limit';
 
 import { CreateReviewDto } from './dto/create-review.dto';
 import { ReviewsService } from './reviews.service';
@@ -27,6 +28,7 @@ export class ReviewsController {
       },
     },
   })
+  @LimitRequests('review_create')
   async create(@Body() dto: CreateReviewDto, @Req() req: any) {
     const userId = req?.user?.sub;
     return this.reviews.create(userId, dto);

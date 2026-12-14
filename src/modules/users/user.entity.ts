@@ -51,6 +51,14 @@ export class User {
   @Column({ name: 'reset_otp_expires_at', type: 'timestamptz', nullable: true })
   resetOtpExpiresAt?: Date | null;
 
+  // Reset-code checks counted in the current 24-hour window, and when that
+  // window started (migration 039). Per account: a new code does not reset them.
+  @Column({ name: 'reset_otp_failed_attempts', type: 'integer', default: 0 })
+  resetOtpFailedAttempts?: number;
+
+  @Column({ name: 'reset_otp_window_started_at', type: 'timestamptz', nullable: true })
+  resetOtpWindowStartedAt?: Date | null;
+
   @Column({ name: 'profile_image_url', type: 'text', nullable: true })
   profileImageUrl?: string | null;
 

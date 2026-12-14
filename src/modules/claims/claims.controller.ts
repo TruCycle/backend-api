@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiBody, ApiCreatedResponse, ApiOkResponse, ApiOperation
 
 import { AuthUser } from '../../common/decorators/auth-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { LimitRequests } from '../../common/security/request-rate-limit';
 
 import { ClaimsService } from './claims.service';
 import { CreateClaimDto } from './dto/create-claim.dto';
@@ -33,6 +34,7 @@ export class ClaimsController {
       },
     },
   })
+  @LimitRequests('claim_create')
   async create(@AuthUser() user: any, @Body() dto: CreateClaimDto) {
     return this.claims.createClaim(user, dto);
   }
@@ -55,6 +57,7 @@ export class ClaimsController {
       },
     },
   })
+  @LimitRequests('claim_approve')
   async approve(@AuthUser() user: any, @Param('id') id: string) {
     return this.claims.approveClaim(user, id);
   }

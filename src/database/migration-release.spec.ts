@@ -227,7 +227,7 @@ describe('Migration release boundary (no database or migration imports)', () => 
     });
     const tracked = readdirSync(path.join(repoRoot, 'src/database/migrations')).filter((file) => /^\d{13}-.+\.ts$/.test(file)).sort();
     expect(paths).toEqual(tracked);
-    expect(paths).toHaveLength(36);
+    expect(paths).toHaveLength(40);
     const app = readFileSync(path.join(repoRoot, 'src/app.module.ts'), 'utf8');
     const runner = readFileSync(path.join(repoRoot, 'src/scripts/run-migrations.ts'), 'utf8');
     expect(app).toContain('migrations: migrationRegistry');
@@ -249,5 +249,79 @@ describe('Prepared lifecycle schema privacy and rollback boundary (source only)'
     expect(source).toContain('throw new Error');
     expect(source).not.toMatch(/GRANT\s|CREATE POLICY|auth\.uid\(|DROP TABLE|DELETE FROM|UPDATE found_item/i);
     expect(source).not.toMatch(/latitude|longitude|requester_ip/i);
+  });
+});
+
+describe('Handoff v2 schema boundary (source only)', () => {
+  it('stores only token and code digests, keeps tables private, and fails rollback closed', () => {
+    const source = readFileSync(path.join(repoRoot, 'src/database/migrations/1700000000037-CreateHandoffTokensAndCustodyEvents.ts'), 'utf8');
+    expect(source).toContain('CREATE TABLE public.handoff_token');
+    expect(source).toContain('CREATE TABLE public.item_custody_event');
+    expect(source).toContain('token_hash text NOT NULL UNIQUE');
+    expect(source).toContain('code_hash text NOT NULL');
+    expect(source).toMatch(/CREATE UNIQUE INDEX handoff_token_one_live_per_item[^;]*WHERE used_at IS NULL AND invalidated_at IS NULL/);
+    expect(source).toContain("CHECK (method IN ('qr', 'code', 'manual', 'scan'))");
+    for (const column of ['claim_id', 'donor_id', 'collector_id', 'shop_id']) {
+      expect(source).toContain(`CREATE INDEX handoff_token_${column} ON public.handoff_token (${column})`);
+    }
+    expect(source).toContain('ALTER TABLE public.handoff_token ENABLE ROW LEVEL SECURITY');
+    expect(source).toContain('ALTER TABLE public.item_custody_event ENABLE ROW LEVEL SECURITY');
+    expect(source).toContain('REVOKE ALL ON TABLE public.handoff_token FROM PUBLIC');
+    expect(source).toContain('REVOKE ALL ON TABLE public.item_custody_event FROM PUBLIC');
+    expect(source).toContain('throw new Error');
+    expect(source).not.toMatch(/\btoken\s+text\b|\bcode\s+text\b|GRANT\s|CREATE POLICY|DROP TABLE|DELETE FROM|UPDATE public\./i);
+  });
+});
+
+describe('Request rate counter schema boundary (source only)', () => {
+  it('stores only keyed digests, keeps the table private, and fails rollback closed', () => {
+    const source = readFileSync(path.join(repoRoot, 'src/database/migrations/1700000000038-CreateRequestRateCounters.ts'), 'utf8');
+    expect(source).toContain('CREATE TABLE public.request_rate_counter');
+    expect(source).toContain("operation text NOT NULL CHECK (operation ~ '^[a-z_]{1,32}$')");
+    expect(source).toContain("subject_kind text NOT NULL CHECK (subject_kind IN ('ip', 'account'))");
+    expect(source).toContain('subject_digest bytea NOT NULL CHECK (octet_length(subject_digest) = 32)');
+    expect(source).toContain('PRIMARY KEY (window_minute, operation, subject_kind, subject_digest)');
+    expect(source).toContain('ALTER TABLE public.request_rate_counter ENABLE ROW LEVEL SECURITY');
+    expect(source).toContain('REVOKE ALL ON TABLE public.request_rate_counter FROM PUBLIC');
+    for (const role of ['anon', 'authenticated', 'service_role']) {
+      expect(source).toContain(`REVOKE ALL ON TABLE public.request_rate_counter FROM ${role}`);
+    }
+    expect(source).toContain('throw new Error');
+    expect(source).not.toMatch(/\b(?:ip|address|email|user_id|account_id)\s+(?:text|inet|uuid)\b|GRANT\s|CREATE POLICY|DROP TABLE|DELETE FROM|UPDATE public\./i);
+  });
+});
+
+describe('Reset code attempt counter schema boundary (source only)', () => {
+  it('adds a non-null count and a nullable window start, touches no other data, and fails rollback closed', () => {
+    const source = readFileSync(path.join(repoRoot, 'src/database/migrations/1700000000039-AddResetOtpFailedAttempts.ts'), 'utf8');
+    expect(source).toContain('ALTER TABLE public."user" ADD COLUMN IF NOT EXISTS reset_otp_failed_attempts integer NOT NULL DEFAULT 0');
+    expect(source).toContain('CHECK (reset_otp_failed_attempts >= 0)');
+    expect(source).toContain('ALTER TABLE public."user" ADD COLUMN IF NOT EXISTS reset_otp_window_started_at timestamptz');
+    expect(source).not.toMatch(/reset_otp_window_started_at timestamptz NOT NULL/);
+    expect(source).toContain('throw new Error');
+    expect(source).not.toMatch(/DROP\s|DELETE FROM|UPDATE public\.|GRANT\s|CREATE POLICY/i);
+  });
+});
+
+describe('Council reporting outbox schema boundary (source only)', () => {
+  it('keeps reporting_in private with zero personal data columns, contract checks, and fail-closed rollback', () => {
+    const source = readFileSync(path.join(repoRoot, 'src/database/migrations/1700000000040-CreateReportingOutbox.ts'), 'utf8');
+    expect(source).toContain('CREATE SCHEMA IF NOT EXISTS reporting_in');
+    expect(source).toContain('REVOKE ALL ON SCHEMA reporting_in FROM PUBLIC');
+    expect(source).toContain('CREATE TABLE reporting_in.council_event_outbox');
+    expect(source).toContain("CHECK (event_type <> 'flytipping.reported' OR item_id IS NULL)");
+    expect(source).toContain("CHECK (event_type IN ('flytipping.reported', 'recycling_point.used') OR item_id IS NOT NULL)");
+    expect(source).toContain("CHECK (event_type NOT IN ('handover.recorded', 'recycling_point.used') OR channel IS NOT NULL)");
+    expect(source).toContain('char_length(category) BETWEEN 1 AND 80');
+    expect(source).toContain('ALTER TABLE reporting_in.council_event_outbox ENABLE ROW LEVEL SECURITY');
+    expect(source).toContain('REVOKE ALL ON TABLE reporting_in.council_event_outbox FROM PUBLIC');
+    for (const role of ['anon', 'authenticated', 'service_role']) {
+      expect(source).toContain(`REVOKE ALL ON SCHEMA reporting_in FROM ${role}`);
+      expect(source).toContain(`REVOKE ALL ON TABLE reporting_in.council_event_outbox FROM ${role}`);
+    }
+    expect(source).toContain('throw new Error');
+    expect(source).not.toMatch(
+      /\b(?:user_id|donor_id|collector_id|poster_id|email|phone|address|postcode|latitude|longitude|ip)\b|GRANT\s|CREATE POLICY|DROP TABLE|DELETE FROM|UPDATE public\./i,
+    );
   });
 });

@@ -1,0 +1,15 @@
+# Deferred decisions & owner register (`DEP-315`, `HV-15`–`HV-17`, `DEP-296`, `DEP-293`)
+
+Recorded 9 December 2026 to capture non-blocking operational, commercial, and governance decisions with explicit review dates so `DEP-315` (`S24`) and open backlog items stay traceable.
+
+## Deferred items register
+
+| Linear / Ref | Topic | Current status (9 Dec 2026) | Decision options | Target review date |
+|---|---|---|---|---|
+| **HV-15** (`DEP-315`) | Startup cloud credits (Cloudflare / Railway / GCP / Supabase) | Not required for current traffic; hobby/pro baseline is running cleanly. | Apply for startup credits once traffic growth or staging Pro upgrade approaches paid limits. | 15 Jan 2027 |
+| **HV-16** (`DEP-315`) | In-app feedback widget | Deliberately omitted during stabilisation and Release 3. Support contact / FAQ handles user feedback today. | Decide post-launch whether to add a lightweight feedback form or keep email/support route only. | 15 Jan 2027 |
+| **HV-17** (`DEP-315`) | Product roadmap & hiring sequence | Core stabilisation and Release 3 complete; Silo G UI redesign on `release/redesign` soak. | Revisit post-launch engineering roadmap, analytics review, and hiring needs after Silo G ships to `main`. | 31 Jan 2027 |
+| **HV-11** (`DEP-296`) | Account retention policy & automated erasure (`S05`) | Account status `deleted` and row lock protections exist; automated cascading erasure + media/backup retention purge is unbuilt (`Backlog`). | 1) Define exact retention windows (e.g., anonymized ledger/custody audit retention vs personal profile/media deletion within 30 days) and build `DELETE /users/me` + Cloudinary purge; or 2) Record dated deferral while user count is early beta (~22 users). | 31 Dec 2026 |
+| **S02** (`DEP-293`) | Staging Postgres backups | Railway Hobby staging shows `No Backups` (staging holds synthetic QA data only; staging is now on `main` at `039`). | 1) Accept no staging backups because staging holds synthetic data only (reproducible from migrations); or 2) Schedule periodic `pg_dump` / upgrade staging to Pro. | 31 Dec 2026 |
+| **BE#19** (`DEP-303`) | Live QA fixture cleanup (`TC-049`) | `BE#19` (`DELETE /admin/qa-fixtures`, flag-gated off) remains open draft. Test items created on live during QA (`uiadedo59@gmail.com`, `ade.adedo@gmail.com`) remain traceable. | Merge and run `BE#19` once after final Silo Q / Silo G sign-off, or close `BE#19` and clean QA rows manually under owner supervision. | After Silo G soak |
+| **S23** (`DEP-314`) | Cloudflare Vision Worker (`imgrc`) promotion & parity | Production `Backend API` has `VISION_WORKER_URL` and `VISION_WORKER_SECRET` set; unauthenticated `POST https://imgrc.trucycle01.workers.dev` returns HTTP `400` (not `401`), indicating live `imgrc` has not yet been promoted from Git `main` (`FE#28`). | Follow `web-frontend/docs/vision-release-runbook.md`: deploy `workers/imgrc` with matching `VISION_WORKER_SECRET` on staging + production, record Cloudflare version IDs, and verify `401` on unauthenticated POST. | Before closing `DEP-314` |

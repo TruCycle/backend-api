@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { EntityManager, Repository } from 'typeorm';
 
 import { GamificationService } from '../gamification/gamification.service';
@@ -11,6 +11,10 @@ import { User, UserStatus } from '../users/user.entity';
 
 import { Claim, ClaimStatus } from './claim.entity';
 import { ClaimsService } from './claims.service';
+
+// A shop that exists in public.shop; any other drop-off id is not a shop row.
+const KNOWN_SHOP = '44444444-4444-4444-8444-444444444444';
+const MISSING_SHOP = '55555555-5555-4555-8555-555555555555';
 
 function approvedExchange() {
   const donor = { id: 'donor', status: UserStatus.ACTIVE };
@@ -31,6 +35,8 @@ function approvedExchange() {
     getOne: jest.fn(async () => claim),
   };
   const scanEvents: { scan_type: string; shop_id: string | null; scanned_at: Date }[] = [];
+  const custodyEvents: unknown[][] = [];
+  const knownShops = new Set<string>([KNOWN_SHOP]);
   const itemRepo = {
     update: jest.fn(async (_id: string, changes: Partial<Item>) => Object.assign(item, changes)),
   };
@@ -59,6 +65,19 @@ function approvedExchange() {
       if (sql.startsWith('SELECT scan_type, shop_id, scanned_at FROM item_scan_event')) {
         return scanEvents;
       }
+      if (sql.startsWith('SELECT id FROM public.shop WHERE id = $1')) {
+        const [candidate] = parameters as unknown as [string];
+        return knownShops.has(candidate) ? [{ id: candidate }] : [];
+      }
+      if (sql.startsWith('INSERT INTO public.item_custody_event')) {
+        // Model migration 037: shop_id is a uuid foreign key to public.shop.
+        const shopId = (parameters as unknown[])[6];
+        if (shopId !== null && !knownShops.has(shopId as string)) {
+          throw Object.assign(new Error('insert or update on table "item_custody_event" violates foreign key constraint'), { code: '23503' });
+        }
+        custodyEvents.push(parameters.slice(1));
+        return [];
+      }
       throw new Error('Unexpected completion query');
     },
   } as unknown as EntityManager;
@@ -80,7 +99,7 @@ function approvedExchange() {
     notifications as unknown as NotificationsService, rewards as unknown as RewardsService,
     gamification as unknown as GamificationService,
   );
-  return { service, item, claim, claimRepo, itemRepo, scanEvents, rewards, notifications, gamification, commit, shops };
+  return { service, item, claim, claimRepo, itemRepo, scanEvents, custodyEvents, knownShops, rewards, notifications, gamification, commit, shops, manager, builder };
 }
 
 const auth = (sub: string) => ({ sub, roles: [RoleCode.CUSTOMER] });
@@ -182,6 +201,199 @@ describe.each(['completeClaimOutManual', 'completeClaimOut'] as const)('%s notif
     await expect(service[method](auth('collector'), item.id, 'shop')).resolves.toMatchObject({
       status: ClaimStatus.COMPLETE, scan_result: 'completed',
     });
+  });
+});
+
+describe('Custody record on the manual completion path', () => {
+  const previous = { flag: process.env.HANDOFF_V2_ENABLED, secret: process.env.HANDOFF_TOKEN_SECRET };
+  afterEach(() => {
+    if (previous.flag === undefined) delete process.env.HANDOFF_V2_ENABLED; else process.env.HANDOFF_V2_ENABLED = previous.flag;
+    if (previous.secret === undefined) delete process.env.HANDOFF_TOKEN_SECRET; else process.env.HANDOFF_TOKEN_SECRET = previous.secret;
+  });
+
+  it('writes no custody row while HANDOFF_V2_ENABLED is off', async () => {
+    delete process.env.HANDOFF_V2_ENABLED;
+    const { service, item, custodyEvents } = approvedExchange();
+
+    await service.completeClaimOutManual(auth('donor'), item.id);
+
+    expect(custodyEvents).toHaveLength(0);
+  });
+
+  it('writes exactly one manual custody row, inside the completion, when the flag is on', async () => {
+    process.env.HANDOFF_V2_ENABLED = 'true';
+    process.env.HANDOFF_TOKEN_SECRET = 'x'.repeat(48);
+    const { service, item, custodyEvents } = approvedExchange();
+
+    await service.completeClaimOutManual(auth('donor'), item.id);
+    await service.completeClaimOutManual(auth('collector'), item.id);
+
+    expect(custodyEvents).toEqual([[item.id, 'donor', 'collector', 'donor', 'manual', null]]);
+  });
+
+  it('records the bound drop-off shop for a donation drop-off', async () => {
+    process.env.HANDOFF_V2_ENABLED = 'true';
+    process.env.HANDOFF_TOKEN_SECRET = 'x'.repeat(48);
+    const { service, item, custodyEvents } = approvedExchange();
+    item.dropoffLocationId = KNOWN_SHOP;
+
+    await service.completeClaimOutManual(auth('collector'), item.id, KNOWN_SHOP);
+
+    expect(custodyEvents).toEqual([[item.id, 'donor', 'collector', 'collector', 'manual', KNOWN_SHOP]]);
+  });
+
+  it('records method manual and the collector as confirmer when the collector confirms without the donor\'s code', async () => {
+    process.env.HANDOFF_V2_ENABLED = 'true';
+    process.env.HANDOFF_TOKEN_SECRET = 'x'.repeat(48);
+    const { service, item, claim, custodyEvents } = approvedExchange();
+
+    await expect(service.completeClaimOutManual(auth('collector'), item.id)).resolves.toMatchObject({
+      id: claim.id, status: ClaimStatus.COMPLETE, scan_result: 'completed',
+    });
+
+    expect(custodyEvents).toEqual([[item.id, 'donor', 'collector', 'collector', 'manual', null]]);
+  });
+});
+
+// Review finding: item_custody_event.shop_id references public.shop, but an item's
+// dropoffLocationId is free text. Completion must never fail on that foreign key.
+describe.each(['completeClaimOutManual', 'completeClaimOut'] as const)('%s custody shop reference', method => {
+  const previous = { flag: process.env.HANDOFF_V2_ENABLED, secret: process.env.HANDOFF_TOKEN_SECRET };
+  beforeEach(() => {
+    process.env.HANDOFF_V2_ENABLED = 'true';
+    process.env.HANDOFF_TOKEN_SECRET = 'x'.repeat(48);
+  });
+  afterEach(() => {
+    if (previous.flag === undefined) delete process.env.HANDOFF_V2_ENABLED; else process.env.HANDOFF_V2_ENABLED = previous.flag;
+    if (previous.secret === undefined) delete process.env.HANDOFF_TOKEN_SECRET; else process.env.HANDOFF_TOKEN_SECRET = previous.secret;
+  });
+
+  it.each([
+    ['a UUID that is not a shop', MISSING_SHOP],
+    ['free text that is not a UUID', 'shop-7'],
+  ])('completes and records no shop when the drop-off id is %s', async (_label, dropoff) => {
+    const { service, item, claim, custodyEvents } = approvedExchange();
+    item.dropoffLocationId = dropoff;
+
+    await expect(service[method](auth('collector'), item.id, dropoff)).resolves.toMatchObject({
+      status: ClaimStatus.COMPLETE, scan_result: 'completed',
+    });
+
+    expect(claim.status).toBe(ClaimStatus.COMPLETE);
+    expect(custodyEvents).toEqual([[item.id, 'donor', 'collector', 'collector', method === 'completeClaimOut' ? 'scan' : 'manual', null]]);
+  });
+
+  it('records the shop when the drop-off id is an existing shop', async () => {
+    const { service, item, custodyEvents } = approvedExchange();
+    item.dropoffLocationId = KNOWN_SHOP;
+
+    await service[method](auth('collector'), item.id, KNOWN_SHOP);
+
+    expect(custodyEvents.map((event) => event[5])).toEqual([KNOWN_SHOP]);
+  });
+});
+
+describe('Custody record on the shop scan path (completeClaimOut)', () => {
+  const previous = { flag: process.env.HANDOFF_V2_ENABLED, secret: process.env.HANDOFF_TOKEN_SECRET };
+  afterEach(() => {
+    if (previous.flag === undefined) delete process.env.HANDOFF_V2_ENABLED; else process.env.HANDOFF_V2_ENABLED = previous.flag;
+    if (previous.secret === undefined) delete process.env.HANDOFF_TOKEN_SECRET; else process.env.HANDOFF_TOKEN_SECRET = previous.secret;
+  });
+
+  it('writes no custody row while the flag is off', async () => {
+    delete process.env.HANDOFF_V2_ENABLED;
+    const { service, item, custodyEvents } = approvedExchange();
+    item.dropoffLocationId = 'shop';
+
+    await service.completeClaimOut(auth('collector'), item.id, 'shop');
+
+    expect(custodyEvents).toHaveLength(0);
+  });
+
+  it('writes one scan custody row with the bound shop when the flag is on, none on retry', async () => {
+    process.env.HANDOFF_V2_ENABLED = 'true';
+    process.env.HANDOFF_TOKEN_SECRET = 'x'.repeat(48);
+    const { service, item, custodyEvents } = approvedExchange();
+    item.dropoffLocationId = KNOWN_SHOP;
+
+    await service.completeClaimOut(auth('collector'), item.id, KNOWN_SHOP);
+    await service.completeClaimOut(auth('collector'), item.id, KNOWN_SHOP);
+
+    expect(custodyEvents).toEqual([[item.id, 'donor', 'collector', 'collector', 'scan', KNOWN_SHOP]]);
+  });
+
+  it('records no shop for a scan of an item without a drop-off shop', async () => {
+    process.env.HANDOFF_V2_ENABLED = 'true';
+    process.env.HANDOFF_TOKEN_SECRET = 'x'.repeat(48);
+    const { service, item, custodyEvents } = approvedExchange();
+
+    await service.completeClaimOut(auth('collector'), item.id, 'any-shop-text');
+
+    expect(custodyEvents).toEqual([[item.id, 'donor', 'collector', 'collector', 'scan', null]]);
+  });
+});
+
+describe('Handoff completion of a bound claim', () => {
+  const binding = { claimId: 'claim', itemId: 'item', collectorId: 'collector', shopId: null };
+
+  it('completes the bound approved claim with the existing side effects and defers notification', async () => {
+    const { service, item, claim, manager, scanEvents, rewards, gamification, notifications, builder } = approvedExchange();
+
+    const locked = await service.lockClaimForHandoff(manager, 'claim');
+    const outcome = await service.completeLockedHandoffClaim(manager, locked!, binding);
+
+    expect(builder.setLock).toHaveBeenCalledWith('pessimistic_write', undefined, ['claim']);
+    expect(outcome.claim).toBe(claim);
+    expect(outcome.completedAt).toBeInstanceOf(Date);
+    expect(claim.status).toBe(ClaimStatus.COMPLETE);
+    expect(item.status).toBe(ItemStatus.COMPLETE);
+    expect(scanEvents).toEqual([{ scan_type: 'CLAIM_OUT', shop_id: null, scanned_at: outcome.completedAt }]);
+    expect(rewards.awardOnClaimComplete).toHaveBeenCalledTimes(1);
+    expect(gamification.recordExchangeCompleted).toHaveBeenCalledTimes(2);
+    expect(notifications.notifyItemCollected).not.toHaveBeenCalled();
+
+    await service.notifyHandoffCompletion(outcome.claim, null);
+    expect(notifications.notifyItemCollected.mock.calls).toEqual([['donor', 'collector', item.id, item.title]]);
+  });
+
+  it.each([
+    ['already complete', (claim: Claim) => { claim.status = ClaimStatus.COMPLETE; }],
+    ['pending approval', (claim: Claim) => { claim.status = ClaimStatus.PENDING_APPROVAL; }],
+    ['cancelled', (claim: Claim) => { claim.status = ClaimStatus.CANCELLED; }],
+    ['re-assigned to another collector', (claim: Claim) => { claim.item.approvedCollectorId = 'outsider'; }],
+    ['for a different item', (claim: Claim) => { claim.item.id = 'other-item'; }],
+    ['moved to a drop-off shop', (claim: Claim) => { claim.item.dropoffLocationId = 'shop'; }],
+  ])('rejects a claim that is %s with a 409 and no side effects', async (_label, mutate) => {
+    const { service, claim, manager, scanEvents, rewards, claimRepo } = approvedExchange();
+    mutate(claim);
+
+    await expect(service.completeLockedHandoffClaim(manager, claim, binding)).rejects.toBeInstanceOf(ConflictException);
+
+    expect(claimRepo.save).not.toHaveBeenCalled();
+    expect(scanEvents).toHaveLength(0);
+    expect(rewards.awardOnClaimComplete).not.toHaveBeenCalled();
+  });
+
+  it('passes the bound shop to the scan event for a drop-off handoff', async () => {
+    const { service, claim, manager, scanEvents } = approvedExchange();
+    claim.item.dropoffLocationId = 'shop';
+
+    await service.completeLockedHandoffClaim(manager, claim, { ...binding, shopId: 'shop' });
+
+    expect(scanEvents.map((event) => event.shop_id)).toEqual(['shop']);
+  });
+});
+
+describe('Handoff claim lookup for issuance', () => {
+  it('locks only the approved claim of the collector the item is reserved for', async () => {
+    const { service, manager, builder, claim } = approvedExchange();
+
+    await expect(service.lockApprovedClaimForItem(manager, 'item')).resolves.toBe(claim);
+
+    expect(builder.setLock).toHaveBeenCalledWith('pessimistic_write', undefined, ['claim']);
+    expect(builder.where).toHaveBeenCalledWith('item.id = :itemId', { itemId: 'item' });
+    expect(builder.andWhere).toHaveBeenCalledWith('claim.status = :approved', { approved: ClaimStatus.APPROVED });
+    expect(builder.andWhere).toHaveBeenCalledWith('collector.id = item.approvedCollectorId');
   });
 });
 

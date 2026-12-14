@@ -45,7 +45,10 @@ describe.each(['real names', 'email fallback'])('Public donor privacy with %s', 
   let itemQuery: ReturnType<typeof queryMock>;
   let donorQuery: ReturnType<typeof queryMock>;
 
-  const items = { findOne: jest.fn(), query: jest.fn(), createQueryBuilder: jest.fn(), create: jest.fn(), save: jest.fn(), update: jest.fn() };
+  const items = {
+    findOne: jest.fn(), query: jest.fn(), createQueryBuilder: jest.fn(), create: jest.fn(), save: jest.fn(), update: jest.fn(),
+    manager: { transaction: jest.fn() },
+  };
   const notifications = { notifyNearbyItem: jest.fn() };
   const users = { findOne: jest.fn(), createQueryBuilder: jest.fn() };
   const claims = { find: jest.fn(), findOne: jest.fn(), createQueryBuilder: jest.fn() };
@@ -132,6 +135,9 @@ describe.each(['real names', 'email fallback'])('Public donor privacy with %s', 
     reviewQuery.getRawMany.mockResolvedValue([{ user_id: donor.id, avg_rating: 4.25, reviews_count: '6' }]);
     reviews.createQueryBuilder.mockReturnValue(reviewQuery);
     geocoding.forwardGeocode.mockResolvedValue({ latitude: 51.5, longitude: 0.06 });
+    items.manager.transaction.mockImplementation(
+      async (run: (manager: { getRepository: () => typeof items }) => Promise<unknown>) => run({ getRepository: () => items }),
+    );
 
     // No AppModule, database connection or external service is started.
     const moduleRef = await Test.createTestingModule({

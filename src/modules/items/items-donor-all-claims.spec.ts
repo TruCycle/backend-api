@@ -96,6 +96,8 @@ describe('Donor listed items expose every claim (SEC-TC-REL-08)', () => {
 
     expect(items.lamp.claim).toEqual({
       id: 'done', status: ClaimStatus.COMPLETE, approved_at: null, completed_at: '2026-11-07T00:00:00.000Z',
+      // R3A-05: how the item was handed over; null while the handoff flag is off.
+      handoff_method: null,
       collector: { id: 'done-collector', name: 'Col', profile_image: null },
     });
     expect(items.chair.claim?.id).toBe('chair-pending');
@@ -108,7 +110,7 @@ describe('Donor listed items expose every claim (SEC-TC-REL-08)', () => {
 
     expect(entries.find((entry) => entry.id === 'done')).toEqual(items.lamp.claim);
     for (const entry of entries) {
-      expect(Object.keys(entry).sort()).toEqual(['approved_at', 'collector', 'completed_at', 'id', 'status']);
+      expect(Object.keys(entry).sort()).toEqual(['approved_at', 'collector', 'completed_at', 'handoff_method', 'id', 'status']);
       expect(Object.keys(entry.collector as object).sort()).toEqual(['id', 'name', 'profile_image']);
     }
     const json = JSON.stringify(Object.values(items));

@@ -10,6 +10,7 @@ import { UserRole } from '../users/user-role.entity';
 import { User } from '../users/user.entity';
 import { KycProfile } from '../users/kyc-profile.entity';
 
+import { LoginFailureBudget } from './login-failure-budget';
 import { AuthResetEmailLimiter } from './auth-rate-limit.guard';
 import { AuthEmailOutboxService } from './auth-email-outbox.service';
 import { AuthController } from './auth.controller';
@@ -23,7 +24,7 @@ import { Shop } from '../shops/shop.entity';
     forwardRef(() => NotificationsModule),
   ],
   controllers: [AuthController],
-  providers: [AuthService, AuthEmailOutboxService, AuthResetEmailLimiter, PasswordService, JwtAuthGuard, ItemGeocodingService],
+  providers: [AuthService, AuthEmailOutboxService, AuthResetEmailLimiter, LoginFailureBudget, PasswordService, JwtAuthGuard, ItemGeocodingService],
   exports: [],
 })
 export class AuthModule {}

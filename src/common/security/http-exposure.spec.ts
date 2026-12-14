@@ -1,3 +1,4 @@
+import { corsOptions } from '../../app-setup';
 import { allowedOrigins, apiDocsEnabled } from './http-exposure';
 
 describe('allowedOrigins', () => {
@@ -27,5 +28,14 @@ describe('apiDocsEnabled', () => {
     expect(apiDocsEnabled({ NODE_ENV: 'development' })).toBe(false);
     expect(apiDocsEnabled({ API_DOCS_ENABLED: 'TRUE' })).toBe(false);
     expect(apiDocsEnabled({ API_DOCS_ENABLED: 'true' })).toBe(true);
+  });
+});
+
+describe('corsOptions', () => {
+  it('exposes Retry-After on explicit origins with credentials disabled', () => {
+    const options = corsOptions({ CORS_ORIGINS: 'https://trucycle.co.uk, *' });
+    expect(options.origin).toEqual(['https://trucycle.co.uk']);
+    expect(options.credentials).toBe(false);
+    expect(options.exposedHeaders).toEqual(['Retry-After']);
   });
 });
