@@ -6,7 +6,7 @@ Rules for every AI agent that works in this repo, whichever tool it runs in. Rea
 
 - **TruCycle:** a UK platform where neighbours give away useful items for reuse.
 - **This repo:** the API. NestJS, TypeScript, TypeORM, PostgreSQL with PostGIS. Node 24 (see `.node-version`).
-- **Sister repo:** `TruCycle/web-frontend` (Vite and TypeScript).
+- **Sister repos:** `TruCycle/web-frontend` (Vite and TypeScript) and `TruCycle/council-dashboard` (readonly mirror via `reporting_in.council_event_outbox`).
 - **Environments:** production `api.trucycle.co.uk`; staging `api-staging.trucycle.co.uk`. A merge to `main` deploys to production.
 - **Release rules:** `doc/release/` (merge runbook, migration guide).
 
@@ -17,7 +17,7 @@ These files are pointers. The plan and the backlog live outside the repo.
 | What | Where |
 |---|---|
 | Plan, status, silo map, decisions | Notion: "TruCycle — Completion Plan v4" (https://www.notion.so/42ddcc63d27581fca28ac64490c0822e) |
-| Backlog and evidence | Linear: tracker DEP-290, packages DEP-291 to DEP-315 |
+| Backlog and evidence | Linear: `DEP-290` (`DEP-291`–`DEP-315`), `DEP-331` (`DEP-340`–`DEP-344`), `DEP-349` (`DEP-350`–`DEP-355`, `DEP-357`), `DEP-356` (Gamified Carbon Points), `DEP-358` (Wave 0 Privacy), `DEP-359` (`DEP-360`–`DEP-367`), `DEP-348` (parked) |
 | Reports (QA, reviews) | Google Docs, linked from the Notion page |
 | What the last session did | `HANDOFF.md` in this repo |
 
@@ -69,7 +69,7 @@ Run all of these before you push. CI runs the same checks (`.github/workflows/ch
 
 **Migrations**
 - Add tables or columns only. Each migration has a rollback note.
-- Get the migration number from integration. Numbers are in order with no gaps.
+- Get the migration number from integration (next free: `041`; `040` merged in `BE#47`). Numbers are in order with no gaps.
 - Only the owner applies migrations to production. Follow `doc/release/merge-runbook.md`.
 - Health check: `GET /health/ready`. It is ready only when the database answers and all required migrations are applied.
 
