@@ -22,6 +22,20 @@ The shift log for this repo. Any agent (Claude, Codex, Cursor, Gemini or other) 
 
 ---
 
+## 2026-12-15 00:55 (UK) — Antigravity — silo 0
+
+**Linear:** DEP-290, DEP-340, DEP-341, DEP-349, DEP-356, DEP-357, DEP-358, DEP-359–DEP-367
+**Done:**
+- Merged `BE#50` (`75f08fa`), verified `GET https://api.trucycle.co.uk/health/ready` `200`, and synced Draft `BE#19` (`dc43292`, CI green).
+- Audited all 5 strategic backlog tracks against `main` (`BE#46`/`BE#47` migration `040` and `BE#48` GeoJSON lookup already merged), updated next free migration number to **`041`**, and aligned Linear (`DEP-357` `S1`, `DEP-358` Wave 0 Privacy, `DEP-359`–`DEP-367` `M1`–`M8`, plus `DEP-349`–`DEP-356`, `DEP-340`, `DEP-341` in `Todo`) and Notion Completion Plan v4 on a **Main App First -> Mirrored in Background** roadmap.
+**State:** `main` at `75f08fa`; production healthy (`GET /health/ready` `200`); flags unchanged (`LISTING_CO2_CATALOG_ENABLED=false`, `COUNCIL_REPORTING_OUTBOX_ENABLED=false`, `ACCOUNT_ERASURE_ENABLED=false`).
+**Open PRs:** `BE#19` (Draft, synced `dc43292`), plus this Silo 0 docs PR (`silo-0/sync-roadmap-and-migration-041`).
+**Blockers:** Wave 0 activation of merged `BE#47`/`BE#48` awaits owner migration `040`, GeoJSON boundary file (`D-27`), and `HV-11` (`BE#44`) staging check (`DEP-358`).
+**Next 3 actions:** 1. Owner named merge approval for this docs PR. 2. Apply migration `040`, load `D-27` GeoJSON, verify `ACCOUNT_ERASURE_ENABLED` on staging (`DEP-358`), and build outbox drain (`DEP-340`). 3. Start Wave 1 `DEP-357` (`S1`) -> `DEP-351`/`DEP-352`/`DEP-361` (`S3`/`S4`/`M2`) -> `DEP-353` (`S5`, migration `041`).
+**Waiting on the owner:** Named merge approval for this docs PR; `D-U1`–`D-U5`, `D-27`, and `BE#19` post-soak timing.
+
+---
+
 ## 2026-12-14 20:50 (UK) — Antigravity — silo E
 
 **Linear:** DEP-306, DEP-356
@@ -55,81 +69,6 @@ The shift log for this repo. Any agent (Claude, Codex, Cursor, Gemini or other) 
 
 **Waiting on the owner:**
 - Named merge approvals for `BE#47` (`DEP-340`) and `BE#48` (`DEP-341`), migration `040` application, and pilot GeoJSON ward file (`D-27`).
-
----
-
-## 2026-12-10 11:47 (UK) — Antigravity — silo A
-
-**Linear:** DEP-340 (L1 BE PR 2)
-
-**Done:**
-- Merged approved `BE#46` (DEP-340 PR 1) to `main` (`7d68549`, `main` CI run `48538373111` passed, `/health/ready` `200`) and `CD#2` to `council-dashboard` `main` (`f3f8dd5`, `main` CI `48538361982` passed).
-- Created additive migration `1700000000040-CreateReportingOutbox.ts` (`reporting_in.council_event_outbox` with zero PII columns, Contract v1 check constraints, schema/table `REVOKE ALL`, RLS enabled, and fail-closed `down()`) and registered it in `src/database/migration-registry.ts`.
-- Added default-off flag `COUNCIL_REPORTING_OUTBOX_ENABLED` (`src/modules/reporting/reporting-config.ts`), gated migration `040` in `src/modules/health/readiness.ts` so `/health/ready` stays green until the flag is enabled, and wired transactional outbox writes (`src/modules/reporting/reporting-outbox.ts`) into `ItemsService.createItem`, `ItemsService.deleteItem`, `ClaimsService.approveClaim`, `ClaimsService.applyCompletion`, and `FoundItemsService.create` (`isFlyTipped`).
-- Added offline unit tests in `src/modules/reporting/reporting-outbox.spec.ts`, updated `migration-release.spec.ts` (length 40 + schema privacy boundary) and `readiness.spec.ts`, and registered `reporting-outbox.spec.ts` in `scripts/check-unit-tests.cjs`.
-
-**State:** `main` at `7d68549`. Production healthy (`GET /health/ready` `200`). Branch `silo-a/l1-reporting-outbox` pushed (`node_modules` kept absent on local PC).
-
-**Open PRs:** `BE#19` (draft), `BE#45` (open), new draft PR on `silo-a/l1-reporting-outbox` (`DEP-340` BE PR 2).
-
-**Blockers:** `COUNCIL_REPORTING_OUTBOX_ENABLED` remains off and migration `040` must be applied by Ade per `doc/release/merge-runbook.md` before enabling the flag.
-
-**Next 3 actions:**
-1. Verify GitHub Actions CI and fresh independent security/migration review pass on `DEP-340` BE PR 2.
-2. Obtain Ade's named merge approval for `DEP-340` BE PR 2 (`reporting_in` outbox + migration `040`) and apply migration `040` via owner runbook.
-3. Proceed to `DEP-341` (L2 zone assignment & backfill).
-
-**Waiting on the owner:**
-- Named merge approval for `DEP-340` BE PR 2 once CI and independent review pass, plus owner migration `040` application (`doc/release/merge-runbook.md`).
-
----
-
-## 2026-12-10 10:58 (UK) — Antigravity — silo A
-
-**Linear:** DEP-340 (L1 BE PR 1)
-
-**Done:**
-- Wrapped `ItemsService.createItem`, `ItemsService.deleteItem`, and `ClaimsService.approveClaim` in database transactions (`manager.transaction`) with Postgres-safe base-table `pessimistic_write` row locks and concurrent double-approval checks, keeping external geocoding, QR upload, CO2 estimation, and notifications outside transaction boundaries.
-- Added isolated offline unit tests in `src/modules/items/items-transactional-writes.spec.ts` and `src/modules/claims/claims-approve-transaction.spec.ts`, registered both in `scripts/check-unit-tests.cjs`, and updated `src/modules/items/items-donor-privacy.spec.ts` transaction mock.
-
-**State:** `main` at `65781b0`. Branch `silo-a/l1-transactional-writes` pushed; CI running on draft PR (`node_modules` kept absent on local PC).
-
-**Open PRs:** `BE#19` (draft), `BE#45` (open), new draft PR for `silo-a/l1-transactional-writes` (`DEP-340`).
-
-**Blockers:** None for BE PR 1. BE PR 2 (`reporting_in` outbox, flag off) needs migration `040` and contract confirmation (`DEP-340`, `DEP-341`).
-
-**Next 3 actions:**
-1. Verify GitHub Actions CI and independent review pass on `silo-a/l1-transactional-writes`.
-2. Obtain Ade's named merge approval for the `DEP-340` BE PR 1 and `CD#2`.
-3. Proceed to `DEP-340` BE PR 2 (additive migration `040` for `reporting_in` outbox behind a default-off flag) after BE PR 1 merges.
-
-**Waiting on the owner:**
-- Named merge approval for `DEP-340` BE PR 1 (and `CD#2` in `council-dashboard`) once CI and review pass.
-
----
-
-## 2026-12-09 17:24 (UK) — Antigravity — silo C
-
-**Linear:** DEP-296
-
-**Done:**
-- Authored UK GDPR retention policy and vendor/table inventory in `doc/foundations/s05-gdpr-retention-and-erasure.md` (`HV-11`).
-- Implemented flag-gated `DELETE /users/me` (`ACCOUNT_ERASURE_ENABLED=false` default) in `src/modules/users/account-erasure.service.ts`, `delete-account.dto.ts`, `users.controller.ts`, and `users.module.ts` with transactional PII scrubbing, `AuthSessionsService.revokeAllInTransaction`, relational PII deletion, historical item anonymisation, admin/active-shop blocks, password reauthentication, and best-effort Cloudinary avatar cleanup.
-- Added isolated synthetic unit tests (`src/modules/users/account-erasure.spec.ts`) and rate-limit coverage (`DELETE /users/me` under `profile_update`).
-
-**State:** `main` at `210b935` (`BE#43` merged). Production healthy (`/health/ready` `200`). Staging `VISION_WORKER_URL` set (`DEP-314`).
-
-**Open PRs:** `BE#19` (draft); new Silo C GDPR erasure draft PR (`silo-c/gdpr-account-erasure`); `web-frontend` `FE#83` (conflict resolved, awaiting CI/merge) and upcoming Silo B `/shops` OSM PR.
-
-**Blockers:** `ACCOUNT_ERASURE_ENABLED` remains off until Ade approves enabling self-service erasure.
-
-**Next 3 actions:**
-1. Complete CI and independent security review for `silo-c/gdpr-account-erasure`.
-2. Obtain Ade's named merge approval for the GDPR PR and `/shops` OSM PR.
-3. Finish `DEP-314` Worker promotion once Ade sets `VISION_WORKER_SECRET` on Cloudflare and Railway staging.
-
-**Waiting on the owner:**
-- Named merge approval for `silo-c/gdpr-account-erasure` and `/shops` OSM PR once reviewed.
 - `VISION_WORKER_SECRET` entry for Cloudflare `imgrc` / `trucycle-vision-staging` and Railway staging (`DEP-314`).
 
 ---
